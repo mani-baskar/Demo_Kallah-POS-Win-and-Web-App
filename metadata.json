@@ -1,0 +1,6 @@
+{
+  "name": "Kallah POS — Customer Workspace",
+  "description": "Windows desktop reference redesign of the Kallah POS Customer module with Overview, Directory, Groups, Loyalty, Credit & Dues, Engagement, and Feedback & Insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
