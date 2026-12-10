@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Building2,
   Check,
+  ChevronRight,
   Download,
   Edit3,
   FileSpreadsheet,
@@ -18,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { ActorRole } from '../../types/customers';
+import { useDeviceClass } from '../../context/DeviceViewportContext';
 import {
   DirectoryCatalogSection,
   InboundCatalogProposal,
@@ -93,8 +96,12 @@ export function SupplierDirectoryCatalogView({
   const [filter, setFilter] = useState<DirectoryFilter>('ALL');
   const [catalogSearch, setCatalogSearch] = useState('');
   const [productFilter, setProductFilter] = useState<string>('ALL');
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
 
   const isSupervisor = role === 'SUPERVISOR';
+  const device = useDeviceClass();
+  const isMobile = device === 'mobile';
+  const isTablet = device === 'tablet';
 
   const payablesBySupplier = useMemo(() => {
     const map: Record<string, number> = {};
@@ -321,143 +328,240 @@ export function SupplierDirectoryCatalogView({
       {/* SECTION 1: DIRECTORY & 360° MASTER-DETAIL */}
       {section === 'directory' && (
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* Left/Center Master Table Pane */}
-          <div className="flex-1 min-w-0 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-            {/* Search & Filters */}
-            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[220px] max-w-sm">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search supplier, GSTIN, phone, category..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
-                />
+          {/* Left/Center Master Table Pane (Full-screen list on Mobile until tapped) */}
+          {(!isMobile || !mobileShowDetail) && (
+            <div
+              className={`flex-1 min-w-0 flex flex-col ${
+                isMobile ? '' : 'border-r border-slate-200 dark:border-slate-800'
+              } bg-white dark:bg-[#111827]`}
+            >
+              {/* Search & Filters */}
+              <div
+                className={`${
+                  isMobile ? 'px-3 py-2.5' : 'px-5 py-3'
+                } border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5`}
+              >
+                <div className={`relative flex-1 ${isMobile ? 'min-w-full' : 'min-w-[200px] max-w-sm'}`}>
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search supplier, GSTIN, phone, category..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  />
+                </div>
+                <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                  {(
+                    [
+                      ['ALL', 'All'],
+                      ['ELIGIBLE', 'Eligible'],
+                      ['INACTIVE', 'Paused'],
+                      ['CONNECTED', 'B2B Linked'],
+                      ['PAYABLES', 'Payables'],
+                    ] as [DirectoryFilter, string][]
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setFilter(key)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                        filter === key
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    ['ALL', 'All'],
-                    ['ELIGIBLE', 'Eligible'],
-                    ['INACTIVE', 'Paused'],
-                    ['CONNECTED', 'B2B Linked'],
-                    ['PAYABLES', 'Payables'],
-                  ] as [DirectoryFilter, string][]
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setFilter(key)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                      filter === key
-                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            {/* High-Density Data Grid */}
-            <div className="flex-1 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 z-10">
-                  <tr className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    <th className="px-5 py-2.5">Supplier</th>
-                    <th className="px-3 py-2.5">Category &amp; Status</th>
-                    <th className="px-3 py-2.5">Payment Terms</th>
-                    <th className="px-3 py-2.5 text-right">Offers</th>
-                    <th className="px-3 py-2.5 text-right">Quality</th>
-                    <th className="px-5 py-2.5 text-right">Payables</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {filteredSuppliers.map((s) => {
-                    const isSelected = selectedSupplier?.partyUid === s.partyUid;
-                    const terms = termsByParty[s.partyUid];
-                    const offerCount = offers.filter(
-                      (o) => o.supplierUid === s.partyUid && o.state === 'ACTIVE',
-                    ).length;
-                    const rating = ratingBySupplier[s.partyUid];
-                    const payable = payablesBySupplier[s.partyUid] || 0;
-                    const isB2B = connectedSet.has(s.partyUid);
+              {isMobile ? (
+                <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {filteredSuppliers.length === 0 ? (
+                    <div className="px-5 py-10 text-center text-xs text-slate-500">
+                      No suppliers match the current filter.
+                    </div>
+                  ) : (
+                    filteredSuppliers.map((s) => {
+                      const isSelected = selectedSupplier?.partyUid === s.partyUid;
+                      const rating = ratingBySupplier[s.partyUid];
+                      const payable = payablesBySupplier[s.partyUid] || 0;
+                      const isB2B = connectedSet.has(s.partyUid);
 
-                    return (
-                      <tr
-                        key={s.partyUid}
-                        onClick={() => onSelectSupplier(s.partyUid)}
-                        className={`cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-blue-50/70 dark:bg-blue-950/40'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                        }`}
-                      >
-                        <td className="px-5 py-3">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {s.name}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-                            {s.phone} · {s.taxNumber || 'No GSTIN'}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <div className="text-slate-700 dark:text-slate-300">{s.category}</div>
-                          <div className="text-[11px] mt-0.5">
-                            <span
-                              className={
-                                s.isActive
-                                  ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                                  : 'text-slate-400 font-medium'
-                              }
-                            >
-                              {s.isActive ? 'ELIGIBLE' : 'PAUSED'}
-                            </span>
-                            {isB2B && (
-                              <span className="text-blue-700 dark:text-blue-400">
-                                {' '}
-                                · B2B Linked
+                      return (
+                        <button
+                          key={s.partyUid}
+                          type="button"
+                          onClick={() => {
+                            onSelectSupplier(s.partyUid);
+                            setMobileShowDetail(true);
+                          }}
+                          className={`w-full text-left px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+                            isSelected
+                              ? 'bg-blue-50/70 dark:bg-blue-950/35'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {s.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                              {s.category} ·{' '}
+                              <span
+                                className={
+                                  s.isActive
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                    : 'text-slate-400 font-medium'
+                                }
+                              >
+                                {s.isActive ? 'ELIGIBLE' : 'PAUSED'}
                               </span>
-                            )}
+                              {isB2B && (
+                                <span className="text-blue-700 dark:text-blue-400"> · B2B</span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-400 mt-0.5 truncate">
+                              {s.phone}
+                            </div>
                           </div>
-                        </td>
-                        <td className="px-3 py-3 text-slate-600 dark:text-slate-300 max-w-[190px] truncate">
-                          {terms ? terms.paymentTerms : 'Not configured'}
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                          {offerCount}
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                          {rating ? `${(rating.sum / rating.count).toFixed(1)} ★` : '—'}
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
-                          {payable > 0 ? formatRupeesShort(payable) : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {filteredSuppliers.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="px-5 py-10 text-center text-xs text-slate-500">
-                        No suppliers match the current filter.
-                      </td>
-                    </tr>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {payable > 0 ? formatRupeesShort(payable) : '₹0 due'}
+                            </div>
+                            <div className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-400">
+                              {rating ? `${(rating.sum / rating.count).toFixed(1)} ★` : 'No rating'}
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        </button>
+                      );
+                    })
                   )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                </div>
+              ) : (
+                /* High-Density Data Grid */
+                <div className="flex-1 overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 z-10">
+                      <tr className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        <th className="px-4 py-2.5">Supplier</th>
+                        <th className="px-3 py-2.5">Category &amp; Status</th>
+                        <th className="px-3 py-2.5">Payment Terms</th>
+                        <th className="px-3 py-2.5 text-right">Offers</th>
+                        <th className="px-3 py-2.5 text-right">Quality</th>
+                        <th className="px-4 py-2.5 text-right">Payables</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                      {filteredSuppliers.map((s) => {
+                        const isSelected = selectedSupplier?.partyUid === s.partyUid;
+                        const terms = termsByParty[s.partyUid];
+                        const offerCount = offers.filter(
+                          (o) => o.supplierUid === s.partyUid && o.state === 'ACTIVE',
+                        ).length;
+                        const rating = ratingBySupplier[s.partyUid];
+                        const payable = payablesBySupplier[s.partyUid] || 0;
+                        const isB2B = connectedSet.has(s.partyUid);
 
-          {/* Right Persistent Supplier 360° Inspector */}
-          <aside className="w-[380px] xl:w-[420px] shrink-0 bg-[#F8FAFC] dark:bg-[#0F172A] overflow-y-auto p-5 space-y-5">
-            {selectedSupplier ? (
-              <>
-                {/* Identity Header */}
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                        return (
+                          <tr
+                            key={s.partyUid}
+                            onClick={() => onSelectSupplier(s.partyUid)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-blue-50/70 dark:bg-blue-950/40'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {s.name}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                                {s.phone} · {s.taxNumber || 'No GSTIN'}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="text-slate-700 dark:text-slate-300">{s.category}</div>
+                              <div className="text-[11px] mt-0.5">
+                                <span
+                                  className={
+                                    s.isActive
+                                      ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                      : 'text-slate-400 font-medium'
+                                  }
+                                >
+                                  {s.isActive ? 'ELIGIBLE' : 'PAUSED'}
+                                </span>
+                                {isB2B && (
+                                  <span className="text-blue-700 dark:text-blue-400">
+                                    {' '}
+                                    · B2B Linked
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 text-slate-600 dark:text-slate-300 max-w-[190px] truncate">
+                              {terms ? terms.paymentTerms : 'Not configured'}
+                            </td>
+                            <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {offerCount}
+                            </td>
+                            <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                              {rating ? `${(rating.sum / rating.count).toFixed(1)} ★` : '—'}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                              {payable > 0 ? formatRupeesShort(payable) : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredSuppliers.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-5 py-10 text-center text-xs text-slate-500">
+                            No suppliers match the current filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Right Persistent Supplier 360° Inspector (Full-screen drill-down on Mobile) */}
+          {(!isMobile || mobileShowDetail) && (
+            <aside
+              className={`${
+                isMobile
+                  ? 'flex-1 w-full'
+                  : isTablet
+                    ? 'w-[300px] shrink-0'
+                    : 'w-[380px] xl:w-[420px] shrink-0'
+              } bg-[#F8FAFC] dark:bg-[#0F172A] overflow-y-auto ${
+                isMobile ? 'p-3.5' : 'p-5'
+              } space-y-5`}
+            >
+              {isMobile && (
+                <button
+                  type="button"
+                  onClick={() => setMobileShowDetail(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to Suppliers ({filteredSuppliers.length})
+                </button>
+              )}
+              {selectedSupplier ? (
+                <>
+                  {/* Identity Header */}
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
                       <div className="text-[11px] font-mono text-slate-400">
                         SUP-{selectedSupplier.partyId} · {selectedSupplier.category}
                       </div>
@@ -674,7 +778,8 @@ export function SupplierDirectoryCatalogView({
                 Select a supplier to inspect details.
               </div>
             )}
-          </aside>
+            </aside>
+          )}
         </div>
       )}
 

@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   LayoutGrid,
   Moon,
+  Pencil,
   RotateCcw,
   Search,
   Shield,
+  SlidersHorizontal,
   Sun,
+  X,
 } from 'lucide-react';
-import { ActorRole } from '../../types/customers';
 import {
   KALLAH_MODULES,
   MODULE_GROUPS,
@@ -16,6 +19,12 @@ import {
   getModuleById,
 } from '../../data/moduleRegistry';
 import { BRANCH_INFO } from '../../data/mockCustomers';
+import {
+  EffectiveDeviceClass,
+  USER_ROLE_PROFILES,
+  UserRoleId,
+  getRoleProfile,
+} from '../../types/rbac';
 
 export interface ActiveSubModuleItem {
   id: string;
@@ -30,16 +39,25 @@ export interface ActiveSubModuleItem {
 interface DesktopSidebarRailProps {
   activeModule: PosModuleId;
   pinnedModules: PosModuleId[];
+  allowedModuleIds: PosModuleId[];
+  canCustomizeRail: boolean;
+  canManageRbac: boolean;
+  isEditingRail: boolean;
+  effectiveDevice: EffectiveDeviceClass;
   sidebarCollapsed: boolean;
   subModules: ActiveSubModuleItem[];
   activeSubModuleId: string;
   moduleAlertDots: Partial<Record<PosModuleId, boolean>>;
-  role: ActorRole;
+  userRole: UserRoleId;
   isDark: boolean;
   onSelectModule: (id: PosModuleId) => void;
   onSelectSubModule: (id: string) => void;
   onOpenLauncher: () => void;
-  onToggleRole: (role: ActorRole) => void;
+  onToggleRailEdit: () => void;
+  onRemovePinned: (id: PosModuleId) => void;
+  onReorderPinned: (fromIndex: number, toIndex: number) => void;
+  onSelectUserRole: (role: UserRoleId) => void;
+  onOpenRbacControl: () => void;
   onToggleDark: () => void;
   onResetDemo: () => void;
 }
@@ -47,21 +65,32 @@ interface DesktopSidebarRailProps {
 export function DesktopSidebarRail({
   activeModule,
   pinnedModules,
+  allowedModuleIds,
+  canCustomizeRail,
+  canManageRbac,
+  isEditingRail,
+  effectiveDevice,
   sidebarCollapsed,
   subModules,
   activeSubModuleId,
   moduleAlertDots,
-  role,
+  userRole,
   isDark,
   onSelectModule,
   onSelectSubModule,
   onOpenLauncher,
-  onToggleRole,
+  onToggleRailEdit,
+  onRemovePinned,
+  onReorderPinned,
+  onSelectUserRole,
+  onOpenRbacControl,
   onToggleDark,
   onResetDemo,
 }: DesktopSidebarRailProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherQuery, setSwitcherQuery] = useState('');
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const currentModule = getModuleById(activeModule);
@@ -86,30 +115,42 @@ export function DesktopSidebarRail({
     };
   }, [switcherOpen]);
 
+  const allowedSet = useMemo(() => new Set(allowedModuleIds), [allowedModuleIds]);
+  const activeProfile = getRoleProfile(userRole);
+
   const filteredSwitcherModules = useMemo(() => {
     const q = switcherQuery.trim().toLowerCase();
     return KALLAH_MODULES.filter(
       (m) =>
-        !q ||
-        `${m.title} ${m.group} ${m.description}`.toLowerCase().includes(q),
+        allowedSet.has(m.id) &&
+        (!q || `${m.title} ${m.group} ${m.description}`.toLowerCase().includes(q)),
     );
-  }, [switcherQuery]);
+  }, [allowedSet, switcherQuery]);
 
-  // Always show pinned modules in the slim Activity Rail, plus activeModule if unpinned
+  // Strict RBAC visibility: never render unauthorized modules on the Quick Access rail.
   const railModules = useMemo(() => {
-    const ids = [...pinnedModules];
-    if (!ids.includes(activeModule)) ids.push(activeModule);
+    const ids = pinnedModules.filter((id) => allowedSet.has(id));
+    if (!isEditingRail && allowedSet.has(activeModule) && !ids.includes(activeModule)) {
+      ids.push(activeModule);
+    }
     return ids.map(getModuleById);
-  }, [pinnedModules, activeModule]);
+  }, [pinnedModules, allowedSet, activeModule, isEditingRail]);
+
+  // On Mobile (<768px), the left desktop rail is replaced by BottomNav + MobileDrawer.
+  if (effectiveDevice === 'mobile') return null;
 
   return (
     <div className="flex shrink-0 h-full">
       {/* LAYER 1: Slim 56px Windows Activity Rail (Scales cleanly to 15-30+ modules) */}
       <aside
         aria-label="Pinned POS modules"
-        className="w-[56px] shrink-0 bg-[#0F172A] dark:bg-[#070B14] border-r border-slate-800 flex flex-col items-center justify-between py-2.5 select-none"
+        className={`w-[56px] shrink-0 bg-[#0F172A] dark:bg-[#070B14] border-r flex flex-col items-center justify-between py-2.5 select-none transition-colors ${
+          isEditingRail
+            ? 'relative z-[60] border-blue-500/70 shadow-2xl'
+            : 'border-slate-800'
+        }`}
       >
-        <div className="flex flex-col items-center gap-2 w-full">
+        <div className="flex flex-col items-center gap-1.5 w-full">
           {/* Brand Monogram */}
           <button
             type="button"
@@ -130,14 +171,131 @@ export function DesktopSidebarRail({
             <LayoutGrid className="w-[18px] h-[18px]" />
           </button>
 
+          {/* Customize Quick Access Rail — strictly hidden if role lacks permission */}
+          {canCustomizeRail && (
+            <button
+              type="button"
+              onClick={onToggleRailEdit}
+              aria-pressed={isEditingRail}
+              title={
+                isEditingRail
+                  ? 'Done Customizing Quick Access'
+                  : 'Edit Quick Access (Add, Remove & Reorder)'
+              }
+              className={`h-8 w-9 rounded-lg flex items-center justify-center transition-colors ${
+                isEditingRail
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/90'
+              }`}
+            >
+              {isEditingRail ? (
+                <Check className="w-[16px] h-[16px]" />
+              ) : (
+                <Pencil className="w-[15px] h-[15px]" />
+              )}
+            </button>
+          )}
+
           <div className="w-6 h-px bg-slate-800 my-0.5" />
 
-          {/* Pinned Modules Strip */}
-          <div className="flex flex-col items-center gap-1.5 w-full px-1.5 overflow-y-auto max-h-[calc(100vh-230px)]">
-            {railModules.map((mod) => {
+          {/* Pinned Quick Access Strip */}
+          <div className="flex flex-col items-center gap-1.5 w-full px-1.5 overflow-y-auto max-h-[calc(100vh-268px)] py-0.5">
+            {isEditingRail && railModules.length === 0 && (
+              <div
+                title="Click modules in the panel on the right to add them to Quick Access"
+                className="w-10 h-10 rounded-lg border border-dashed border-slate-700 text-slate-500 text-[10px] flex items-center justify-center text-center leading-tight px-1"
+              >
+                Empty
+              </div>
+            )}
+
+            {railModules.map((mod, idx) => {
               const Icon = mod.icon;
               const isActive = mod.id === activeModule;
               const hasAlert = Boolean(moduleAlertDots[mod.id]);
+              const isDragging = dragIndex === idx;
+              const isDropTarget =
+                isEditingRail && dragIndex !== null && dragOverIndex === idx && dragIndex !== idx;
+
+              if (isEditingRail) {
+                return (
+                  <div
+                    key={mod.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragIndex(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(idx));
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverIndex !== idx) setDragOverIndex(idx);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverIndex === idx) setDragOverIndex(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from =
+                        dragIndex !== null
+                          ? dragIndex
+                          : Number(e.dataTransfer.getData('text/plain'));
+                      if (!Number.isNaN(from) && from !== idx) {
+                        onReorderPinned(from, idx);
+                      }
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp' && idx > 0) {
+                        e.preventDefault();
+                        onReorderPinned(idx, idx - 1);
+                      } else if (e.key === 'ArrowDown' && idx < railModules.length - 1) {
+                        e.preventDefault();
+                        onReorderPinned(idx, idx + 1);
+                      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                        e.preventDefault();
+                        onRemovePinned(mod.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    title={`${idx + 1}. ${mod.title} — Drag or use ↑/↓ to reorder, click × to remove`}
+                    className={`relative w-10 h-10 rounded-lg border border-dashed flex items-center justify-center cursor-grab active:cursor-grabbing transition-all focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      isDragging
+                        ? 'opacity-40 border-blue-400 bg-slate-800'
+                        : isDropTarget
+                          ? 'border-blue-400 bg-blue-950/60 text-blue-300 scale-105'
+                          : 'border-slate-600/90 bg-slate-800/75 text-slate-200 hover:border-blue-400 hover:text-white'
+                    }`}
+                  >
+                    {isDropTarget && (
+                      <span className="absolute -top-1 left-1 right-1 h-0.5 rounded-full bg-blue-400" />
+                    )}
+                    <Icon className="w-[17px] h-[17px]" />
+                    <span className="absolute bottom-0.5 left-1 text-[9px] font-mono tabular-nums text-slate-400 leading-none pointer-events-none">
+                      {idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemovePinned(mod.id);
+                      }}
+                      aria-label={`Remove ${mod.title} from Quick Access`}
+                      title={`Remove ${mod.title}`}
+                      className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-sm transition-colors"
+                    >
+                      <X className="w-2.5 h-2.5 stroke-[2.75]" />
+                    </button>
+                  </div>
+                );
+              }
+
               return (
                 <button
                   key={mod.id}
@@ -189,8 +347,8 @@ export function DesktopSidebarRail({
         </div>
       </aside>
 
-      {/* LAYER 2: Collapsible Contextual Module Sub-Navigation Sidebar */}
-      {!sidebarCollapsed && (
+      {/* LAYER 2: Collapsible Contextual Module Sub-Navigation Sidebar (Desktop only; Tablet uses Drawer + strip) */}
+      {effectiveDevice === 'desktop' && !sidebarCollapsed && (
         <aside className="w-[232px] shrink-0 bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between">
           <div className="flex flex-col min-h-0">
             {/* Searchable 15-Module Switcher Trigger */}
@@ -363,39 +521,46 @@ export function DesktopSidebarRail({
             </nav>
           </div>
 
-          {/* Sidebar Footer: Branch Info + Role Policy Switch */}
+          {/* Sidebar Footer: Branch Info + 4-User Role Policy Switcher */}
           <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/70 dark:bg-slate-900/40">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="flex items-center gap-1 font-medium">
                   <Shield className="w-3 h-3" />
-                  Role Policy
+                  Active User ({allowedModuleIds.length})
                 </span>
-                <span className="font-mono">{role === 'SUPERVISOR' ? 'Full' : 'Counter'}</span>
+                {canManageRbac ? (
+                  <button
+                    type="button"
+                    onClick={onOpenRbacControl}
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                  >
+                    <SlidersHorizontal className="w-2.5 h-2.5" />
+                    RBAC
+                  </button>
+                ) : (
+                  <span className="font-mono text-[10px]">{activeProfile.empCode}</span>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-200/70 dark:bg-slate-800 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => onToggleRole('SUPERVISOR')}
-                  className={`py-1.5 text-[11px] font-medium rounded-md transition-colors ${
-                    role === 'SUPERVISOR'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  Supervisor
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleRole('CASHIER')}
-                  className={`py-1.5 text-[11px] font-medium rounded-md transition-colors ${
-                    role === 'CASHIER'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  Cashier
-                </button>
+                {USER_ROLE_PROFILES.map((prof) => (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => onSelectUserRole(prof.id)}
+                    title={`${prof.label} · ${prof.userName} (${prof.title})`}
+                    className={`py-1.5 text-[11px] font-medium rounded-md transition-colors ${
+                      userRole === prof.id
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {prof.shortLabel}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                {activeProfile.userName} · {activeProfile.title}
               </div>
             </div>
 

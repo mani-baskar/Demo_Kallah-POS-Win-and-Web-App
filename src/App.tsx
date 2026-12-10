@@ -20,7 +20,9 @@ import {
   Landmark,
   LayoutDashboard,
   LayoutGrid,
+  Menu,
   MessageSquare,
+  Monitor,
   Package,
   PackageCheck,
   PanelLeftClose,
@@ -35,7 +37,10 @@ import {
   ShieldAlert,
   ShoppingBag,
   ShoppingCart,
+  SlidersHorizontal,
+  Smartphone,
   Store,
+  Tablet,
   TrendingUp,
   Truck,
   UserPlus,
@@ -161,7 +166,16 @@ import {
 } from './components/shell/DesktopSidebarRail';
 import { WorkspaceTabBar } from './components/shell/WorkspaceTabBar';
 import { ModuleLauncherModal } from './components/shell/ModuleLauncherModal';
+import { MobileBottomNav } from './components/shell/MobileBottomNav';
+import { MobileDrawer } from './components/shell/MobileDrawer';
 import { PlannedModuleView } from './components/shell/PlannedModuleView';
+import { useRbacPolicy } from './hooks/useRbacPolicy';
+import {
+  DeviceViewportMode,
+  EffectiveDeviceClass,
+  USER_ROLE_PROFILES,
+} from './types/rbac';
+import { DeviceViewportContext } from './context/DeviceViewportContext';
 
 const PINNED_STORAGE_KEY = 'kallah_pos_pinned_modules_v1';
 const TABS_STORAGE_KEY = 'kallah_pos_open_tabs_v1';
@@ -836,6 +850,12 @@ export default function App() {
   });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const [railEditMode, setRailEditMode] = useState(false);
+  const [deviceViewport, setDeviceViewport] = useState<DeviceViewportMode>('auto');
+  const [windowWidth, setWindowWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [state, setState] = useState<PersistedState>(loadInitialState);
   const [activeTab, setActiveTab] = useState<SubModuleId>('overview');
@@ -846,7 +866,6 @@ export default function App() {
   const [selectedPartyUid, setSelectedPartyUid] = useState<string | null>(
     INITIAL_CUSTOMERS[0].partyUid,
   );
-  const [role, setRole] = useState<ActorRole>('SUPERVISOR');
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem('kallah_pos_theme') === 'dark';
@@ -927,11 +946,27 @@ export default function App() {
     }
   }, [state]);
 
-  // Actor name & Suppliers module hook
-  const actorDisplayName =
-    role === 'SUPERVISOR'
-      ? BRANCH_INFO.supervisorName.split(' (')[0]
-      : BRANCH_INFO.cashierName.split(' (')[0];
+  // Track real browser window width for responsive auto-mode
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const effectiveDevice: EffectiveDeviceClass = useMemo(() => {
+    if (deviceViewport !== 'auto') return deviceViewport;
+    if (windowWidth < 768) return 'mobile';
+    if (windowWidth < 1024) return 'tablet';
+    return 'desktop';
+  }, [deviceViewport, windowWidth]);
+
+  // 4-User RBAC Controlling System (Owner · Supervisor · Cashier · Kitchen)
+  const rbac = useRbacPolicy(pushToast);
+  const role: ActorRole =
+    rbac.userRole === 'OWNER' || rbac.userRole === 'SUPERVISOR'
+      ? 'SUPERVISOR'
+      : 'CASHIER';
+  const actorDisplayName = rbac.activeProfile.userName;
 
   const sup = useSuppliersModule(actorDisplayName, pushToast);
   const inv = useInventoryModule(actorDisplayName, role, pushToast);
@@ -1006,24 +1041,50 @@ export default function App() {
     }
   }, [openTabs, pinnedModules]);
 
-  // Open or focus a module in the Windows multi-tab workspace
-  const openModule = useCallback((id: PosModuleId) => {
-    setOpenTabs((prev) => (prev.includes(id) ? prev : [...prev, id]));
-    setActiveModule(id);
-  }, []);
+  // Open or focus a module in the Windows multi-tab workspace (strictly gated by RBAC)
+  const openModule = useCallback(
+    (id: PosModuleId) => {
+      if (!rbac.canViewModule(id)) return;
+      setOpenTabs((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      setActiveModule(id);
+    },
+    [rbac],
+  );
+
+  // Auto-redirect immediately if role switch or policy edit hides the currently active module
+  useEffect(() => {
+    if (!rbac.canViewModule(activeModule)) {
+      const fallback = rbac.allowedModuleIds[0] ?? 'orders';
+      setActiveModule(fallback);
+      setOpenTabs((prev) => (prev.includes(fallback) ? prev : [...prev, fallback]));
+    }
+    if (!rbac.canUseFeature('customizeQuickAccess') && railEditMode) {
+      setRailEditMode(false);
+    }
+  }, [activeModule, railEditMode, rbac]);
+
+  const handleOpenRbacControl = useCallback(() => {
+    if (!rbac.canViewModule('administration') || !rbac.canUseFeature('manageRbacPolicy')) return;
+    admin.setAccessLicenseSection('access_security');
+    admin.setActiveTab('access_license');
+    openModule('administration');
+  }, [admin, openModule, rbac]);
 
   const closeModuleTab = useCallback(
     (id: PosModuleId) => {
+      const allowedSet = new Set(rbac.allowedModuleIds);
       setOpenTabs((prev) => {
-        if (prev.length <= 1) return prev;
+        const visible = prev.filter((t) => allowedSet.has(t));
+        if (visible.length <= 1) return prev;
         const next = prev.filter((t) => t !== id);
         if (activeModule === id) {
-          setActiveModule(next[next.length - 1]);
+          const nextVisible = next.filter((t) => allowedSet.has(t));
+          setActiveModule(nextVisible[nextVisible.length - 1] ?? rbac.allowedModuleIds[0] ?? 'dashboard');
         }
         return next;
       });
     },
-    [activeModule],
+    [activeModule, rbac.allowedModuleIds],
   );
 
   const togglePinModule = useCallback(
@@ -1032,15 +1093,61 @@ export default function App() {
       setPinnedModules((prev) => {
         const exists = prev.includes(id);
         if (exists) {
-          pushToast(`Unpinned ${mod.title} from Activity Rail.`, 'info');
+          pushToast(`Removed ${mod.title} from Quick Access.`, 'info');
           return prev.filter((m) => m !== id);
         }
-        pushToast(`Pinned ${mod.title} to Activity Rail.`);
+        pushToast(`Added ${mod.title} to Quick Access.`);
         return [...prev, id];
       });
     },
     [pushToast],
   );
+
+  const reorderPinnedModules = useCallback((fromIndex: number, toIndex: number) => {
+    setPinnedModules((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const resetPinnedModules = useCallback(() => {
+    setPinnedModules(DEFAULT_PINNED_MODULES);
+    pushToast('Quick Access rail restored to default modules.', 'info');
+  }, [pushToast]);
+
+  const handleToggleRailEdit = useCallback(() => {
+    setQuickJumpOpen(false);
+    setRailEditMode((prev) => {
+      const next = !prev;
+      setLauncherOpen(next);
+      if (!next) {
+        pushToast('Quick Access rail saved.', 'info');
+      }
+      return next;
+    });
+  }, [pushToast]);
+
+  const handleOpenLauncherNormal = useCallback(() => {
+    setQuickJumpOpen(false);
+    setRailEditMode(false);
+    setLauncherOpen(true);
+  }, []);
+
+  const handleCloseLauncher = useCallback(() => {
+    setLauncherOpen(false);
+    setRailEditMode(false);
+  }, []);
 
   // Windows desktop keyboard shortcuts (Alt+1..4, Ctrl+K, Ctrl+M, Ctrl+B)
   useEffect(() => {
@@ -1048,6 +1155,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setLauncherOpen(false);
+        setRailEditMode(false);
         setQuickJumpOpen((prev) => !prev);
         setQuickJumpQuery('');
         return;
@@ -1055,7 +1163,10 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         setQuickJumpOpen(false);
-        setLauncherOpen((prev) => !prev);
+        setLauncherOpen((prev) => {
+          if (prev) setRailEditMode(false);
+          return !prev;
+        });
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
@@ -2437,21 +2548,77 @@ export default function App() {
                                   ? SUPPLIER_SUB_MODULES.find((m) => m.id === sup.activeTab)?.label || 'Overview'
                                   : 'Module Blueprint';
 
+  // Filter active module sub-modules strictly by RBAC capabilities
+  const visibleSubModules = useMemo(
+    () => activeSubModules.filter((item) => rbac.canViewSubModule(activeModule, item.id)),
+    [activeModule, activeSubModules, rbac],
+  );
+
+  const handleSelectSubModule = useCallback(
+    (id: string) => {
+      if (activeModule === 'dashboard') setDashboardTab(id as DashboardSubModuleId);
+      else if (activeModule === 'inventory') inv.setActiveTab(id as InventorySubModuleId);
+      else if (activeModule === 'sales') sales.setActiveTab(id as SalesSubModuleId);
+      else if (activeModule === 'orders') orders.setActiveTab(id as OrdersSubModuleId);
+      else if (activeModule === 'purchase') purchase.setActiveTab(id as PurchaseSubModuleId);
+      else if (activeModule === 'returns') returns.setActiveTab(id as ReturnsSubModuleId);
+      else if (activeModule === 'cash') cash.setActiveTab(id as CashSubModuleId);
+      else if (activeModule === 'expenses') expenses.setActiveTab(id as ExpensesSubModuleId);
+      else if (activeModule === 'employees') employees.setActiveTab(id as EmployeesSubModuleId);
+      else if (activeModule === 'branches') branches.setActiveTab(id as BranchesSubModuleId);
+      else if (activeModule === 'assets') assets.setActiveTab(id as AssetsSubModuleId);
+      else if (activeModule === 'administration') admin.setActiveTab(id as AdministrationSubModuleId);
+      else if (activeModule === 'reports') reports.setActiveTab(id as ReportsSubModuleId);
+      else if (activeModule === 'customers') setActiveTab(id as SubModuleId);
+      else if (activeModule === 'suppliers') sup.setActiveTab(id as SupplierSubModuleId);
+    },
+    [
+      activeModule,
+      admin,
+      assets,
+      branches,
+      cash,
+      employees,
+      expenses,
+      inv,
+      orders,
+      purchase,
+      reports,
+      returns,
+      sales,
+      sup,
+    ],
+  );
+
+  // Auto-fallback to first permitted sub-module if the current sub-module becomes hidden
+  useEffect(() => {
+    if (
+      visibleSubModules.length > 0 &&
+      !visibleSubModules.some((item) => item.id === activeSubModuleId)
+    ) {
+      handleSelectSubModule(visibleSubModules[0].id);
+    }
+  }, [activeSubModuleId, handleSelectSubModule, visibleSubModules]);
+
   const quickJumpModules = useMemo(() => {
     const q = quickJumpQuery.trim().toLowerCase();
     return KALLAH_MODULES.filter(
-      (m) => !q || `${m.title} ${m.group} ${m.description}`.toLowerCase().includes(q),
+      (m) =>
+        rbac.canViewModule(m.id) &&
+        (!q || `${m.title} ${m.group} ${m.description}`.toLowerCase().includes(q)),
     ).slice(0, 6);
-  }, [quickJumpQuery]);
+  }, [quickJumpQuery, rbac]);
 
   const quickJumpProducts = useMemo(() => {
+    if (!rbac.canViewModule('inventory')) return [];
     const q = quickJumpQuery.trim().toLowerCase();
     return inv.state.products
       .filter((p) => !q || `${p.name} ${p.sku} ${p.barcode}`.toLowerCase().includes(q))
       .slice(0, 4);
-  }, [inv.state.products, quickJumpQuery]);
+  }, [inv.state.products, quickJumpQuery, rbac]);
 
   const quickJumpCustomers = useMemo(() => {
+    if (!rbac.canViewModule('customers')) return [];
     const q = quickJumpQuery.trim().toLowerCase();
     return activeCustomers
       .filter(
@@ -2460,9 +2627,10 @@ export default function App() {
           `${c.name} ${c.phone} ${c.taxNumber}`.toLowerCase().includes(q),
       )
       .slice(0, 4);
-  }, [activeCustomers, quickJumpQuery]);
+  }, [activeCustomers, quickJumpQuery, rbac]);
 
   const quickJumpSuppliers = useMemo(() => {
+    if (!rbac.canViewModule('suppliers')) return [];
     const q = quickJumpQuery.trim().toLowerCase();
     return sup.state.suppliers
       .filter(
@@ -2471,7 +2639,7 @@ export default function App() {
           `${s.name} ${s.phone} ${s.taxNumber} ${s.category}`.toLowerCase().includes(q),
       )
       .slice(0, 4);
-  }, [sup.state.suppliers, quickJumpQuery]);
+  }, [sup.state.suppliers, quickJumpQuery, rbac]);
 
   const liveSummaryByModule: Partial<Record<PosModuleId, string>> = useMemo(
     () => ({
@@ -2521,387 +2689,566 @@ export default function App() {
     ],
   );
 
+  const isSimulatedDevice = deviceViewport === 'mobile' || deviceViewport === 'tablet';
+  const canWrite = rbac.canUseFeature('createEditRecords');
+
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-[#F5F7FA] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-      {/* Scalable 15+ Module Windows Desktop Navigation: Activity Rail + Collapsible Contextual Sidebar */}
-      <DesktopSidebarRail
-        activeModule={activeModule}
-        pinnedModules={pinnedModules}
-        sidebarCollapsed={sidebarCollapsed}
-        subModules={activeSubModules}
-        activeSubModuleId={activeSubModuleId}
-        moduleAlertDots={{
-          dashboard:
-            inv.negativeProducts.length > 0 ||
-            orders.metrics.delayedOrders.length > 0 ||
-            cash.metrics.overLimitSessions.length > 0 ||
-            assets.metrics.outOfServiceCount > 0,
-          inventory: inv.negativeProducts.length > 0 || inv.pendingAdjustmentsCount > 0,
-          sales: sales.metrics.pendingVerifyPayments.length > 0,
-          orders: orders.metrics.delayedOrders.length > 0,
-          purchase:
-            purchase.metrics.invoiceExceptionsCount > 0 || purchase.metrics.pendingGrnCount > 0,
-          returns:
-            returns.metrics.pendingApprovalsCount > 0 ||
-            returns.metrics.pendingRefundConfirmCount > 0,
-          cash:
-            cash.metrics.overLimitSessions.length > 0 ||
-            cash.metrics.pendingVarianceSessions.length > 0 ||
-            cash.metrics.pendingTransfers.length > 0,
-          expenses:
-            expenses.metrics.overdueBillsCount > 0 ||
-            expenses.metrics.totalPendingApprovals > 0,
-          employees:
-            employees.metrics.pendingLeavesCount > 0 ||
-            employees.metrics.pendingAttributionCount > 0 ||
-            employees.metrics.pendingOffboardingCount > 0,
-          branches:
-            branches.metrics.pendingInboundCount > 0 || branches.metrics.discrepancyCount > 0,
-          assets: assets.metrics.outOfServiceCount > 0 || assets.metrics.activeAlertsCount > 0,
-          administration: admin.metrics.totalSyncAttention > 0,
-          customers: openComplaintsCount > 0,
-          suppliers: sup.pendingInboundCount > 0 || sup.overduePayablesCount > 0,
-        }}
-        role={role}
-        isDark={isDark}
-        onSelectModule={openModule}
-        onSelectSubModule={(id) => {
-          if (activeModule === 'dashboard') setDashboardTab(id as DashboardSubModuleId);
-          else if (activeModule === 'inventory') inv.setActiveTab(id as InventorySubModuleId);
-          else if (activeModule === 'sales') sales.setActiveTab(id as SalesSubModuleId);
-          else if (activeModule === 'orders') orders.setActiveTab(id as OrdersSubModuleId);
-          else if (activeModule === 'purchase') purchase.setActiveTab(id as PurchaseSubModuleId);
-          else if (activeModule === 'returns') returns.setActiveTab(id as ReturnsSubModuleId);
-          else if (activeModule === 'cash') cash.setActiveTab(id as CashSubModuleId);
-          else if (activeModule === 'expenses') expenses.setActiveTab(id as ExpensesSubModuleId);
-          else if (activeModule === 'employees') employees.setActiveTab(id as EmployeesSubModuleId);
-          else if (activeModule === 'branches') branches.setActiveTab(id as BranchesSubModuleId);
-          else if (activeModule === 'assets') assets.setActiveTab(id as AssetsSubModuleId);
-          else if (activeModule === 'administration') admin.setActiveTab(id as AdministrationSubModuleId);
-          else if (activeModule === 'reports') reports.setActiveTab(id as ReportsSubModuleId);
-          else if (activeModule === 'customers') setActiveTab(id as SubModuleId);
-          else if (activeModule === 'suppliers') sup.setActiveTab(id as SupplierSubModuleId);
-        }}
-        onOpenLauncher={() => setLauncherOpen(true)}
-        onToggleRole={(nextRole) => {
-          setRole(nextRole);
-          pushToast(
-            nextRole === 'SUPERVISOR'
-              ? 'Switched to Supervisor policy (all approvals, rules & merges unlocked).'
-              : 'Switched to Cashier policy (supervisor-only actions gated).',
-            'info',
-          );
-        }}
-        onToggleDark={() => setIsDark((d) => !d)}
-        onResetDemo={handleResetDemoData}
-      />
-
-      {/* Main Desktop Window Surface */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-0">
-        {/* Layer 1: Multi-Module Open Windows Workspace Tabs */}
-        <WorkspaceTabBar
-          openTabs={openTabs}
-          activeModule={activeModule}
-          role={role}
-          onSelectTab={setActiveModule}
-          onCloseTab={closeModuleTab}
-          onOpenLauncher={() => setLauncherOpen(true)}
-        />
-
-        {/* Layer 2: Contextual Command Bar */}
-        <header className="h-12 shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-6">
-          {/* Zone 1: Sidebar Collapse + Breadcrumb */}
-          <div className="flex items-center gap-2 text-xs min-w-0 whitespace-nowrap shrink-0">
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed((c) => !c)}
-              title={sidebarCollapsed ? 'Expand Module Sidebar (Ctrl+B)' : 'Collapse Module Sidebar (Ctrl+B)'}
-              className="h-7 w-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setLauncherOpen(true)}
-              className="text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors hidden xl:inline"
-            >
-              {currentModuleDef.group}
-            </button>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0 hidden xl:inline" />
-            <button
-              type="button"
-              onClick={() => {
-                if (activeModule === 'dashboard') setDashboardTab('overview');
-                else if (activeModule === 'inventory') inv.setActiveTab('overview');
-                else if (activeModule === 'sales') sales.setActiveTab('overview');
-                else if (activeModule === 'orders') orders.setActiveTab('overview');
-                else if (activeModule === 'purchase') purchase.setActiveTab('overview');
-                else if (activeModule === 'returns') returns.setActiveTab('overview');
-                else if (activeModule === 'cash') cash.setActiveTab('overview');
-                else if (activeModule === 'expenses') expenses.setActiveTab('overview');
-                else if (activeModule === 'employees') employees.setActiveTab('overview');
-                else if (activeModule === 'branches') branches.setActiveTab('overview');
-                else if (activeModule === 'assets') assets.setActiveTab('overview');
-                else if (activeModule === 'administration') admin.setActiveTab('overview');
-                else if (activeModule === 'reports') reports.setActiveTab('overview_sales');
-                else if (activeModule === 'customers') setActiveTab('overview');
-                else if (activeModule === 'suppliers') sup.setActiveTab('overview');
-              }}
-              className="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 font-medium transition-colors"
-            >
-              {currentModuleDef.title}
-            </button>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="font-display font-semibold text-slate-900 dark:text-slate-100">
-              {currentTabLabel}
+    <DeviceViewportContext.Provider value={effectiveDevice}>
+    <div
+      className={`h-screen w-screen overflow-hidden flex flex-col ${
+        isSimulatedDevice
+          ? 'bg-slate-200 dark:bg-[#050810]'
+          : 'bg-[#F5F7FA] dark:bg-[#0B1120]'
+      } text-slate-900 dark:text-slate-100`}
+    >
+      {/* Top Flutter Device Preview Bar (shown only when testing Tablet/Mobile frame on Desktop) */}
+      {isSimulatedDevice && (
+        <div className="h-11 shrink-0 bg-[#0F172A] text-slate-100 border-b border-slate-800 px-4 flex items-center justify-between gap-3 text-xs select-none">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="font-display font-bold text-white whitespace-nowrap">
+              Flutter Responsive Preview
+            </span>
+            <span className="text-slate-500 hidden sm:inline">·</span>
+            <span className="text-slate-400 font-mono text-[11px] hidden sm:inline">
+              {deviceViewport === 'mobile' ? 'Mobile 402px (BottomBar + Drawer)' : 'Tablet 834px (NavigationRail + Strip)'}
             </span>
           </div>
 
-          {/* Zone 2: Global 15-Module Command Search (Ctrl+K) */}
-          <button
-            type="button"
-            onClick={() => {
-              setQuickJumpOpen(true);
-              setQuickJumpQuery('');
-            }}
-            className="hidden md:flex items-center justify-between gap-4 w-full max-w-md px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 transition-colors"
-          >
-            <span className="flex items-center gap-2 truncate">
-              <Search className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Search 15 modules, products, customers, suppliers...</span>
-            </span>
-            <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 shrink-0">
-              Ctrl K
-            </kbd>
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Quick 4-User Role Switcher during device preview */}
+            <div className="hidden md:flex items-center gap-1 p-0.5 rounded-md bg-slate-800">
+              {USER_ROLE_PROFILES.map((prof) => (
+                <button
+                  key={prof.id}
+                  type="button"
+                  onClick={() => rbac.switchUserRole(prof.id)}
+                  className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                    rbac.userRole === prof.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {prof.shortLabel}
+                </button>
+              ))}
+            </div>
 
-          {/* Zone 3: Module Hub + Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLauncherOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-            >
-              <LayoutGrid className="w-3.5 h-3.5 text-slate-500" />
-              All 15 Modules
-            </button>
-            {(activeModule === 'dashboard' || activeModule === 'sales') && (
+            {rbac.canUseFeature('manageRbacPolicy') && (
               <button
                 type="button"
-                onClick={() => {
-                  openModule('sales');
-                  sales.setActiveTab('billing');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                onClick={handleOpenRbacControl}
+                className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-blue-300"
               >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                New POS Bill
+                <SlidersHorizontal className="w-3 h-3" />
+                RBAC Matrix
               </button>
             )}
-            {activeModule === 'inventory' && (
+
+            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-slate-800">
               <button
                 type="button"
-                onClick={() => inv.setProductModal({ open: true, existing: null })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setDeviceViewport('auto')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium text-slate-300 hover:text-white hover:bg-slate-700"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Add Product
+                <Monitor className="w-3.5 h-3.5" />
+                Desktop
               </button>
-            )}
-            {activeModule === 'customers' && (
               <button
                 type="button"
-                onClick={() => setCustomerModal({ open: true, existing: null })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setDeviceViewport('tablet')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium ${
+                  deviceViewport === 'tablet'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700'
+                }`}
               >
-                <UserPlus className="w-3.5 h-3.5" />
-                Add Customer
+                <Tablet className="w-3.5 h-3.5" />
+                Tablet
               </button>
-            )}
-            {activeModule === 'orders' && (
               <button
                 type="button"
-                onClick={() => {
-                  orders.setNewLiveSection('new_order');
-                  orders.setActiveTab('new_live');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setDeviceViewport('mobile')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium ${
+                  deviceViewport === 'mobile'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-700'
+                }`}
               >
-                <UtensilsCrossed className="w-3.5 h-3.5" />
-                New Order
+                <Smartphone className="w-3.5 h-3.5" />
+                Mobile
               </button>
-            )}
-            {activeModule === 'purchase' && (
-              <button
-                type="button"
-                onClick={() => {
-                  purchase.setPlanningSection('orders');
-                  purchase.setActiveTab('planning_orders');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                Purchase Orders
-              </button>
-            )}
-            {activeModule === 'returns' && (
-              <button
-                type="button"
-                onClick={() => {
-                  returns.setReturnsSection('intake');
-                  returns.setActiveTab('returns_refunds');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                New Return
-              </button>
-            )}
-            {activeModule === 'cash' && (
-              <button
-                type="button"
-                onClick={() => {
-                  cash.setPaymentsSection('payments');
-                  cash.setActiveTab('payments_transfers');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                Cash Ops & Transfers
-              </button>
-            )}
-            {activeModule === 'expenses' && (
-              <button
-                type="button"
-                onClick={() => {
-                  expenses.setEntrySection('expenses');
-                  expenses.setActiveTab('entry_claims');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Receipt className="w-3.5 h-3.5" />
-                Entry & Claims
-              </button>
-            )}
-            {activeModule === 'employees' && (
-              <button
-                type="button"
-                onClick={() => {
-                  employees.setDirSection('attendance');
-                  employees.setActiveTab('directory_attendance');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Briefcase className="w-3.5 h-3.5" />
-                Attendance & Staff
-              </button>
-            )}
-            {activeModule === 'branches' && (
-              <button
-                type="button"
-                onClick={() => {
-                  branches.setConfigSection('transfers');
-                  branches.setActiveTab('config_transfers');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Truck className="w-3.5 h-3.5" />
-                Stock Transfers
-              </button>
-            )}
-            {activeModule === 'assets' && (
-              <button
-                type="button"
-                onClick={() => {
-                  assets.setMaintSection('work_orders');
-                  assets.setActiveTab('maintenance_amc');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                Work Orders
-              </button>
-            )}
-            {activeModule === 'administration' && (
-              <button
-                type="button"
-                onClick={() => {
-                  admin.setDataSyncSection('backup_sync');
-                  admin.setActiveTab('data_backup_sync');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Database className="w-3.5 h-3.5" />
-                Backup & Sync
-              </button>
-            )}
-            {activeModule === 'reports' && (
-              <button
-                type="button"
-                onClick={() => {
-                  reports.setPeopleSection('custom_studio');
-                  reports.setActiveTab('people_trends_studio');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                Custom Studio
-              </button>
-            )}
-            {activeModule === 'suppliers' && (
-              <button
-                type="button"
-                onClick={() =>
-                  sup.modals.setSupplierFormModal({ open: true, existing: null })
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Supplier
-              </button>
-            )}
+            </div>
           </div>
-        </header>
+        </div>
+      )}
 
-        {/* Active Sub-Module Viewport */}
-        <main
-          className={`flex-1 min-h-0 ${
-            (activeModule === 'customers' && activeTab === 'customers_groups') ||
-            (activeModule === 'suppliers' &&
-              sup.activeTab === 'directory_catalog' &&
-              sup.directorySection === 'directory') ||
-            (activeModule === 'inventory' &&
-              inv.activeTab === 'products_categories' &&
-              inv.productsSection === 'products') ||
-            (activeModule === 'sales' && sales.activeTab === 'billing')
-              ? 'overflow-hidden'
-              : 'overflow-y-auto'
+      {/* Adaptive App Container (Fullscreen on Desktop / Framed Viewport on Tablet & Mobile Preview) */}
+      <div
+        className={`flex-1 min-h-0 flex justify-center overflow-hidden ${
+          isSimulatedDevice ? 'py-3 px-3' : ''
+        }`}
+      >
+        <div
+          className={`relative flex overflow-hidden bg-[#F5F7FA] dark:bg-[#0B1120] kallah-device-${effectiveDevice} ${
+            deviceViewport === 'mobile'
+              ? 'w-[402px] max-w-full h-full rounded-[24px] border-[3px] border-slate-800 dark:border-slate-700 shadow-2xl'
+              : deviceViewport === 'tablet'
+                ? 'w-[834px] max-w-full h-full rounded-[20px] border-[3px] border-slate-800 dark:border-slate-700 shadow-2xl'
+                : 'w-full h-full'
           }`}
         >
-          {!currentModuleDef.isBuilt && (
-            <PlannedModuleView
-              moduleDef={currentModuleDef}
-              onOpenModule={openModule}
-              onOpenLauncher={() => setLauncherOpen(true)}
-            />
-          )}
+          {/* Scalable 15+ Module Navigation: Activity Rail + Collapsible Contextual Sidebar (auto-adapts to Desktop/Tablet/Mobile) */}
+          <DesktopSidebarRail
+            activeModule={activeModule}
+            pinnedModules={pinnedModules}
+            allowedModuleIds={rbac.allowedModuleIds}
+            canCustomizeRail={rbac.canUseFeature('customizeQuickAccess')}
+            canManageRbac={rbac.canUseFeature('manageRbacPolicy')}
+            isEditingRail={railEditMode}
+            effectiveDevice={effectiveDevice}
+            sidebarCollapsed={sidebarCollapsed}
+            subModules={visibleSubModules}
+            activeSubModuleId={activeSubModuleId}
+            moduleAlertDots={{
+              dashboard:
+                inv.negativeProducts.length > 0 ||
+                orders.metrics.delayedOrders.length > 0 ||
+                cash.metrics.overLimitSessions.length > 0 ||
+                assets.metrics.outOfServiceCount > 0,
+              inventory: inv.negativeProducts.length > 0 || inv.pendingAdjustmentsCount > 0,
+              sales: sales.metrics.pendingVerifyPayments.length > 0,
+              orders: orders.metrics.delayedOrders.length > 0,
+              purchase:
+                purchase.metrics.invoiceExceptionsCount > 0 || purchase.metrics.pendingGrnCount > 0,
+              returns:
+                returns.metrics.pendingApprovalsCount > 0 ||
+                returns.metrics.pendingRefundConfirmCount > 0,
+              cash:
+                cash.metrics.overLimitSessions.length > 0 ||
+                cash.metrics.pendingVarianceSessions.length > 0 ||
+                cash.metrics.pendingTransfers.length > 0,
+              expenses:
+                expenses.metrics.overdueBillsCount > 0 ||
+                expenses.metrics.totalPendingApprovals > 0,
+              employees:
+                employees.metrics.pendingLeavesCount > 0 ||
+                employees.metrics.pendingAttributionCount > 0 ||
+                employees.metrics.pendingOffboardingCount > 0,
+              branches:
+                branches.metrics.pendingInboundCount > 0 || branches.metrics.discrepancyCount > 0,
+              assets: assets.metrics.outOfServiceCount > 0 || assets.metrics.activeAlertsCount > 0,
+              administration: admin.metrics.totalSyncAttention > 0,
+              customers: openComplaintsCount > 0,
+              suppliers: sup.pendingInboundCount > 0 || sup.overduePayablesCount > 0,
+            }}
+            userRole={rbac.userRole}
+            isDark={isDark}
+            onSelectModule={openModule}
+            onSelectSubModule={handleSelectSubModule}
+            onOpenLauncher={handleOpenLauncherNormal}
+            onToggleRailEdit={handleToggleRailEdit}
+            onRemovePinned={togglePinModule}
+            onReorderPinned={reorderPinnedModules}
+            onSelectUserRole={rbac.switchUserRole}
+            onOpenRbacControl={handleOpenRbacControl}
+            onToggleDark={() => setIsDark((d) => !d)}
+            onResetDemo={handleResetDemoData}
+          />
 
-          {activeModule === 'dashboard' && (
-            <DashboardModuleHost
-              activeTab={dashboardTab}
-              onChangeTab={setDashboardTab}
-              liveMetrics={dashboardLiveMetrics}
-              role={role}
-              isDark={isDark}
-              onNavigateModule={openModule}
-              onQuickAction={handleDashboardQuickAction}
+          {/* Main Application Surface */}
+          <div className="flex-1 min-w-0 flex flex-col min-h-0">
+            {/* Layer 1: Multi-Module Workspace Tabs (Desktop & Tablet) */}
+            <WorkspaceTabBar
+              openTabs={openTabs}
+              allowedModuleIds={rbac.allowedModuleIds}
+              activeModule={activeModule}
+              userRole={rbac.userRole}
+              deviceViewport={deviceViewport}
+              effectiveDevice={effectiveDevice}
+              onSelectTab={openModule}
+              onCloseTab={closeModuleTab}
+              onOpenLauncher={handleOpenLauncherNormal}
+              onChangeDeviceViewport={setDeviceViewport}
             />
-          )}
+
+            {/* Layer 2: Responsive Top Command / App Bar */}
+            <header
+              className={`shrink-0 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 ${
+                effectiveDevice === 'mobile' ? 'h-[52px] px-3' : 'h-12 px-4 gap-6'
+              }`}
+            >
+              {/* Zone 1: Menu/Collapse + Breadcrumb */}
+              <div className="flex items-center gap-2 text-xs min-w-0 whitespace-nowrap">
+                {effectiveDevice === 'desktop' ? (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarCollapsed((c) => !c)}
+                    title={sidebarCollapsed ? 'Expand Module Sidebar (Ctrl+B)' : 'Collapse Module Sidebar (Ctrl+B)'}
+                    className="h-7 w-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                  >
+                    {sidebarCollapsed ? (
+                      <PanelLeftOpen className="w-4 h-4" />
+                    ) : (
+                      <PanelLeftClose className="w-4 h-4" />
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(true)}
+                    aria-label="Open navigation menu"
+                    className="min-h-[40px] min-w-[40px] -ml-1 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                  >
+                    <Menu className="w-5 h-5" />
+                  </button>
+                )}
+
+                {effectiveDevice === 'desktop' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleOpenLauncherNormal}
+                      className="text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors hidden xl:inline"
+                    >
+                      {currentModuleDef.group}
+                    </button>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0 hidden xl:inline" />
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (visibleSubModules[0]) handleSelectSubModule(visibleSubModules[0].id);
+                  }}
+                  className={`truncate transition-colors ${
+                    effectiveDevice === 'mobile'
+                      ? 'font-display text-sm font-bold text-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
+                  }`}
+                >
+                  {effectiveDevice === 'mobile' ? currentModuleDef.shortTitle : currentModuleDef.title}
+                </button>
+
+                {effectiveDevice !== 'mobile' && (
+                  <>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="font-display font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {currentTabLabel}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {/* Zone 2: Global Command Search (Desktop bar; icon button on Mobile/Tablet) */}
+              {effectiveDevice === 'desktop' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickJumpOpen(true);
+                    setQuickJumpQuery('');
+                  }}
+                  className="hidden md:flex items-center justify-between gap-4 w-full max-w-md px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 transition-colors"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Search className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Search {rbac.allowedModuleIds.length} permitted modules &amp; records...
+                    </span>
+                  </span>
+                  <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 shrink-0">
+                    Ctrl K
+                  </kbd>
+                </button>
+              )}
+
+              {/* Zone 3: Search icon (Mobile/Tablet) + Modules Hub + RBAC-Gated Primary CTA */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {effectiveDevice !== 'desktop' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickJumpOpen(true);
+                      setQuickJumpQuery('');
+                    }}
+                    aria-label="Search modules and records"
+                    className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Search className="w-4 h-4" />
+                  </button>
+                )}
+
+                {effectiveDevice === 'desktop' && (
+                  <button
+                    type="button"
+                    onClick={handleOpenLauncherNormal}
+                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5 text-slate-500" />
+                    Modules ({rbac.allowedModuleIds.length})
+                  </button>
+                )}
+
+                {effectiveDevice === 'mobile' && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(true)}
+                    title={`Active Role: ${rbac.activeProfile.label} (${rbac.activeProfile.userName})`}
+                    className="h-8 px-2 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                  >
+                    {rbac.activeProfile.shortLabel}
+                  </button>
+                )}
+
+                {canWrite &&
+                  (activeModule === 'dashboard' || activeModule === 'sales') &&
+                  rbac.canViewModule('sales') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openModule('sales');
+                        sales.setActiveTab('billing');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5" />
+                      {effectiveDevice === 'mobile' ? 'Bill' : 'New POS Bill'}
+                    </button>
+                  )}
+                {canWrite && activeModule === 'inventory' && (
+                  <button
+                    type="button"
+                    onClick={() => inv.setProductModal({ open: true, existing: null })}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'SKU' : 'Add Product'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'customers' && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomerModal({ open: true, existing: null })}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Add' : 'Add Customer'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'orders' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      orders.setNewLiveSection('new_order');
+                      orders.setActiveTab('new_live');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <UtensilsCrossed className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Order' : 'New Order'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'purchase' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      purchase.setPlanningSection('orders');
+                      purchase.setActiveTab('planning_orders');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'POs' : 'Purchase Orders'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'returns' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      returns.setReturnsSection('intake');
+                      returns.setActiveTab('returns_refunds');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Return' : 'New Return'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'cash' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cash.setPaymentsSection('payments');
+                      cash.setActiveTab('payments_transfers');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Cash' : 'Cash Ops & Transfers'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'expenses' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      expenses.setEntrySection('expenses');
+                      expenses.setActiveTab('entry_claims');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Entry' : 'Entry & Claims'}
+                  </button>
+                )}
+                {activeModule === 'employees' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      employees.setDirSection('attendance');
+                      employees.setActiveTab('directory_attendance');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Punch' : 'Attendance & Staff'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'branches' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      branches.setConfigSection('transfers');
+                      branches.setActiveTab('config_transfers');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Transfers' : 'Stock Transfers'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'assets' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      assets.setMaintSection('work_orders');
+                      assets.setActiveTab('maintenance_amc');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Wrench className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Work Orders' : 'Work Orders'}
+                  </button>
+                )}
+                {activeModule === 'administration' && rbac.canUseFeature('manageRbacPolicy') && (
+                  <button
+                    type="button"
+                    onClick={handleOpenRbacControl}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'RBAC' : 'Access Control'}
+                  </button>
+                )}
+                {activeModule === 'reports' && rbac.canUseFeature('exportAndReports') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      reports.setPeopleSection('custom_studio');
+                      reports.setActiveTab('people_trends_studio');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Studio' : 'Custom Studio'}
+                  </button>
+                )}
+                {canWrite && activeModule === 'suppliers' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sup.modals.setSupplierFormModal({ open: true, existing: null })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    {effectiveDevice === 'mobile' ? 'Add' : 'Add Supplier'}
+                  </button>
+                )}
+              </div>
+            </header>
+
+            {/* Tablet & Mobile Horizontal Sub-Module Navigation Strip (1-tap workspace switching) */}
+            {effectiveDevice !== 'desktop' && visibleSubModules.length > 1 && (
+              <div className="shrink-0 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+                {visibleSubModules.map((sub) => {
+                  const SubIcon = sub.icon;
+                  const isSubActive = sub.id === activeSubModuleId;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => handleSelectSubModule(sub.id)}
+                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        isSubActive
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent'
+                      }`}
+                    >
+                      <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{sub.label}</span>
+                      {sub.badge && (
+                        <span
+                          className={`text-[10px] font-mono tabular-nums ${
+                            sub.isAlert ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'opacity-70'
+                          }`}
+                        >
+                          {sub.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Active Sub-Module Viewport */}
+            <main
+              className={`flex-1 min-h-0 ${
+                effectiveDevice === 'desktop' &&
+                ((activeModule === 'customers' && activeTab === 'customers_groups') ||
+                  (activeModule === 'suppliers' &&
+                    sup.activeTab === 'directory_catalog' &&
+                    sup.directorySection === 'directory') ||
+                  (activeModule === 'inventory' &&
+                    inv.activeTab === 'products_categories' &&
+                    inv.productsSection === 'products') ||
+                  (activeModule === 'sales' && sales.activeTab === 'billing'))
+                  ? 'overflow-hidden'
+                  : 'overflow-y-auto'
+              }`}
+            >
+              {!currentModuleDef.isBuilt && (
+                <PlannedModuleView
+                  moduleDef={currentModuleDef}
+                  onOpenModule={openModule}
+                  onOpenLauncher={handleOpenLauncherNormal}
+                />
+              )}
+
+              {activeModule === 'dashboard' && rbac.canViewModule('dashboard') && (
+                <DashboardModuleHost
+                  activeTab={dashboardTab}
+                  onChangeTab={setDashboardTab}
+                  liveMetrics={dashboardLiveMetrics}
+                  role={role}
+                  allowedModuleIds={rbac.allowedModuleIds}
+                  canViewProfit={rbac.canUseFeature('viewProfitAndMargins')}
+                  canCreateEdit={canWrite}
+                  isDark={isDark}
+                  onNavigateModule={openModule}
+                  onQuickAction={handleDashboardQuickAction}
+                />
+              )}
 
           {activeModule === 'inventory' && (
             <InventoryModuleHost
@@ -3031,6 +3378,7 @@ export default function App() {
           {activeModule === 'administration' && (
             <AdministrationModuleHost
               admin={admin}
+              rbac={rbac}
               devices={branches.state.devices}
               role={role}
               onNavigateModule={openModule}
@@ -3173,18 +3521,93 @@ export default function App() {
             />
           )}
         </main>
-      </div>
 
-      {/* All 15+ Modules Hub / Launcher Modal (Ctrl+M) */}
-      <ModuleLauncherModal
-        open={launcherOpen}
-        activeModule={activeModule}
-        pinnedModules={pinnedModules}
-        liveSummaryByModule={liveSummaryByModule}
-        onClose={() => setLauncherOpen(false)}
-        onOpenModule={openModule}
-        onTogglePin={togglePinModule}
-      />
+            {/* Mobile Fixed Bottom Navigation Bar (Top 4 Permitted Quick Access + All Hub) */}
+            {effectiveDevice === 'mobile' && (
+              <MobileBottomNav
+                activeModule={activeModule}
+                pinnedModules={pinnedModules}
+                allowedModuleIds={rbac.allowedModuleIds}
+                moduleAlertDots={{
+                  dashboard:
+                    inv.negativeProducts.length > 0 ||
+                    orders.metrics.delayedOrders.length > 0 ||
+                    cash.metrics.overLimitSessions.length > 0 ||
+                    assets.metrics.outOfServiceCount > 0,
+                  inventory: inv.negativeProducts.length > 0 || inv.pendingAdjustmentsCount > 0,
+                  sales: sales.metrics.pendingVerifyPayments.length > 0,
+                  orders: orders.metrics.delayedOrders.length > 0,
+                  purchase:
+                    purchase.metrics.invoiceExceptionsCount > 0 || purchase.metrics.pendingGrnCount > 0,
+                  returns:
+                    returns.metrics.pendingApprovalsCount > 0 ||
+                    returns.metrics.pendingRefundConfirmCount > 0,
+                  cash:
+                    cash.metrics.overLimitSessions.length > 0 ||
+                    cash.metrics.pendingVarianceSessions.length > 0 ||
+                    cash.metrics.pendingTransfers.length > 0,
+                  expenses:
+                    expenses.metrics.overdueBillsCount > 0 ||
+                    expenses.metrics.totalPendingApprovals > 0,
+                  employees:
+                    employees.metrics.pendingLeavesCount > 0 ||
+                    employees.metrics.pendingAttributionCount > 0 ||
+                    employees.metrics.pendingOffboardingCount > 0,
+                  branches:
+                    branches.metrics.pendingInboundCount > 0 || branches.metrics.discrepancyCount > 0,
+                  assets: assets.metrics.outOfServiceCount > 0 || assets.metrics.activeAlertsCount > 0,
+                  administration: admin.metrics.totalSyncAttention > 0,
+                  customers: openComplaintsCount > 0,
+                  suppliers: sup.pendingInboundCount > 0 || sup.overduePayablesCount > 0,
+                }}
+                onSelectModule={openModule}
+                onOpenLauncher={handleOpenLauncherNormal}
+              />
+            )}
+          </div>
+
+          {/* Mobile & Tablet Slide-Over Drawer (Workspaces + 4-User Switcher + RBAC) */}
+          <MobileDrawer
+            open={mobileDrawerOpen && effectiveDevice !== 'desktop'}
+            activeModule={activeModule}
+            subModules={visibleSubModules}
+            activeSubModuleId={activeSubModuleId}
+            userRole={rbac.userRole}
+            allowedModulesCount={rbac.allowedModuleIds.length}
+            canCustomizeRail={rbac.canUseFeature('customizeQuickAccess')}
+            canManageRbac={rbac.canUseFeature('manageRbacPolicy')}
+            isDark={isDark}
+            onClose={() => setMobileDrawerOpen(false)}
+            onSelectSubModule={handleSelectSubModule}
+            onSelectUserRole={rbac.switchUserRole}
+            onOpenCustomizeRail={() => {
+              setRailEditMode(true);
+              setLauncherOpen(true);
+            }}
+            onOpenRbacControl={handleOpenRbacControl}
+            onToggleDark={() => setIsDark((d) => !d)}
+            onResetDemo={handleResetDemoData}
+          />
+
+          {/* Permitted Modules Hub / Quick Access Customizer (Modal on Desktop/Tablet · Bottom Sheet on Mobile) */}
+          <ModuleLauncherModal
+            open={launcherOpen}
+            isEditingRail={railEditMode}
+            effectiveDevice={effectiveDevice}
+            activeModule={activeModule}
+            pinnedModules={pinnedModules}
+            allowedModuleIds={rbac.allowedModuleIds}
+            canCustomizeRail={rbac.canUseFeature('customizeQuickAccess')}
+            liveSummaryByModule={liveSummaryByModule}
+            onClose={handleCloseLauncher}
+            onOpenModule={openModule}
+            onTogglePin={togglePinModule}
+            onReorderPinned={reorderPinnedModules}
+            onResetPinned={resetPinnedModules}
+            onToggleEditMode={() => setRailEditMode((prev) => !prev)}
+          />
+        </div>
+      </div>
 
       {/* Global Command Palette (Ctrl+K) */}
       {quickJumpOpen && (
@@ -3279,131 +3702,137 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Inventory Products Section */}
-              <div className="p-2">
-                <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
-                  Inventory Products ({quickJumpProducts.length})
-                </div>
-                {quickJumpProducts.length === 0 ? (
-                  <div className="px-2.5 py-2 text-xs text-slate-500">
-                    No matching products found.
+              {/* Inventory Products Section — strictly hidden if Inventory module is not allowed */}
+              {rbac.canViewModule('inventory') && (
+                <div className="p-2">
+                  <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                    Inventory Products ({quickJumpProducts.length})
                   </div>
-                ) : (
-                  quickJumpProducts.map((p) => (
-                    <button
-                      key={p.uid}
-                      type="button"
-                      onClick={() => {
-                        openModule('inventory');
-                        inv.setSelectedProductUid(p.uid);
-                        inv.navigate('products_categories', 'products');
-                        setQuickJumpOpen(false);
-                      }}
-                      className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {p.name}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          {p.sku} · {p.barcode}
-                        </div>
-                      </div>
-                      <span
-                        className={`text-[11px] font-mono shrink-0 ${
-                          p.onHandQty <= 0
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
+                  {quickJumpProducts.length === 0 ? (
+                    <div className="px-2.5 py-2 text-xs text-slate-500">
+                      No matching products found.
+                    </div>
+                  ) : (
+                    quickJumpProducts.map((p) => (
+                      <button
+                        key={p.uid}
+                        type="button"
+                        onClick={() => {
+                          openModule('inventory');
+                          inv.setSelectedProductUid(p.uid);
+                          inv.navigate('products_categories', 'products');
+                          setQuickJumpOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
                       >
-                        {p.onHandQty} {p.unitCode}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-
-              {/* Suppliers Section */}
-              <div className="p-2">
-                <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
-                  Suppliers ({quickJumpSuppliers.length})
-                </div>
-                {quickJumpSuppliers.length === 0 ? (
-                  <div className="px-2.5 py-2 text-xs text-slate-500">
-                    No matching suppliers found.
-                  </div>
-                ) : (
-                  quickJumpSuppliers.map((s) => (
-                    <button
-                      key={s.partyUid}
-                      type="button"
-                      onClick={() => {
-                        openModule('suppliers');
-                        sup.inspectSupplier(s.partyUid);
-                        setQuickJumpOpen(false);
-                      }}
-                      className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {s.name}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                          {s.phone} · {s.category}
-                        </div>
-                      </div>
-                      <span
-                        className={`text-[11px] font-mono shrink-0 ${
-                          s.isActive
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {s.isActive ? 'ELIGIBLE' : 'PAUSED'}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-
-              {/* Customers Section */}
-              <div className="p-2">
-                <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
-                  Customers ({quickJumpCustomers.length})
-                </div>
-                {quickJumpCustomers.length === 0 ? (
-                  <div className="px-2.5 py-2 text-xs text-slate-500">
-                    No matching customers found.
-                  </div>
-                ) : (
-                  quickJumpCustomers.map((c) => (
-                    <button
-                      key={c.partyUid}
-                      type="button"
-                      onClick={() => {
-                        openModule('customers');
-                        inspectCustomer(c.partyUid);
-                      }}
-                      className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <CustomerAvatar name={c.name} avatarUrl={c.avatarUrl} size="xs" />
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
-                            {c.name}
+                            {p.name}
                           </div>
                           <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                            {c.phone}
+                            {p.sku} · {p.barcode}
                           </div>
                         </div>
-                      </div>
-                      <span className="text-[11px] font-mono text-amber-700 dark:text-amber-400 shrink-0">
-                        {pointsByParty[c.partyUid] || 0} pts
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
+                        <span
+                          className={`text-[11px] font-mono shrink-0 ${
+                            p.onHandQty <= 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {p.onHandQty} {p.unitCode}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* Suppliers Section — strictly hidden if Suppliers module is not allowed */}
+              {rbac.canViewModule('suppliers') && (
+                <div className="p-2">
+                  <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                    Suppliers ({quickJumpSuppliers.length})
+                  </div>
+                  {quickJumpSuppliers.length === 0 ? (
+                    <div className="px-2.5 py-2 text-xs text-slate-500">
+                      No matching suppliers found.
+                    </div>
+                  ) : (
+                    quickJumpSuppliers.map((s) => (
+                      <button
+                        key={s.partyUid}
+                        type="button"
+                        onClick={() => {
+                          openModule('suppliers');
+                          sup.inspectSupplier(s.partyUid);
+                          setQuickJumpOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {s.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            {s.phone} · {s.category}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-mono shrink-0 ${
+                            s.isActive
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {s.isActive ? 'ELIGIBLE' : 'PAUSED'}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* Customers Section — strictly hidden if Customers module is not allowed */}
+              {rbac.canViewModule('customers') && (
+                <div className="p-2">
+                  <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                    Customers ({quickJumpCustomers.length})
+                  </div>
+                  {quickJumpCustomers.length === 0 ? (
+                    <div className="px-2.5 py-2 text-xs text-slate-500">
+                      No matching customers found.
+                    </div>
+                  ) : (
+                    quickJumpCustomers.map((c) => (
+                      <button
+                        key={c.partyUid}
+                        type="button"
+                        onClick={() => {
+                          openModule('customers');
+                          inspectCustomer(c.partyUid);
+                        }}
+                        className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-left transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CustomerAvatar name={c.name} avatarUrl={c.avatarUrl} size="xs" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {c.name}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                              {c.phone}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono text-amber-700 dark:text-amber-400 shrink-0">
+                          {pointsByParty[c.partyUid] || 0} pts
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -3526,5 +3955,6 @@ export default function App() {
         ))}
       </div>
     </div>
+    </DeviceViewportContext.Provider>
   );
 }

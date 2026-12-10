@@ -1,11 +1,13 @@
 import { FormEvent, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Award,
   Briefcase,
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   ExternalLink,
   FileCheck2,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { ActorRole } from '../../types/customers';
+import { useDeviceClass } from '../../context/DeviceViewportContext';
 import {
   CommissionRecord,
   LeaveRequest,
@@ -61,6 +64,9 @@ export function EmployeesModuleHost({
   } = employees;
 
   const [staffSearch, setStaffSearch] = useState('');
+  const [mobileStaffDetail, setMobileStaffDetail] = useState(false);
+  const device = useDeviceClass();
+  const isMobile = device === 'mobile';
 
   // Staff Create / Edit Modal
   const [staffModalOpen, setStaffModalOpen] = useState(false);
@@ -555,6 +561,7 @@ export function EmployeesModuleHost({
 
           {dirSection === 'directory' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {(!isMobile || !mobileStaffDetail) && (
               <div className="lg:col-span-7 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
                 <div className="p-3 border-b border-slate-200 dark:border-slate-800">
                   <input
@@ -570,19 +577,22 @@ export function EmployeesModuleHost({
                     <button
                       key={s.uid}
                       type="button"
-                      onClick={() => setSelectedStaffUid(s.uid)}
-                      className={`w-full px-4 py-3 text-left flex items-center justify-between gap-4 transition-colors ${
+                      onClick={() => {
+                        setSelectedStaffUid(s.uid);
+                        if (isMobile) setMobileStaffDetail(true);
+                      }}
+                      className={`w-full px-4 py-3 text-left flex items-center justify-between gap-3 transition-colors ${
                         selectedStaff?.uid === s.uid
                           ? 'bg-blue-50/70 dark:bg-blue-950/30'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {s.fullName}{' '}
                           <span className="font-mono font-normal text-slate-500">· {s.empCode}</span>
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
                           {s.roleTitle} · Role: {s.roleBadge} · {s.phone}
                         </div>
                       </div>
@@ -605,13 +615,25 @@ export function EmployeesModuleHost({
                           {s.employmentState.replace(/_/g, ' ')}
                         </div>
                       </div>
+                      {isMobile && <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />}
                     </button>
                   ))}
                 </div>
               </div>
+              )}
 
-              {selectedStaff && (
+              {selectedStaff && (!isMobile || mobileStaffDetail) && (
                 <div className="lg:col-span-5 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+                  {isMobile && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileStaffDetail(false)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Back to Staff List ({filteredStaff.length})
+                    </button>
+                  )}
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">

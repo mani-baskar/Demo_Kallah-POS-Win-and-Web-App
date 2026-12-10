@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ChevronRight,
   Download,
   Edit3,
   Gift,
@@ -17,6 +19,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { useDeviceClass } from '../context/DeviceViewportContext';
 import {
   ActorRole,
   ComplaintRecord,
@@ -109,6 +112,12 @@ export function CustomersGroupsView({
   const [selectedGroupUid, setSelectedGroupUid] = useState<string | null>(null);
   const [groupKindFilter, setGroupKindFilter] = useState<'ALL' | GroupKind>('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('NAME');
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
+
+  const device = useDeviceClass();
+  const isMobile = device === 'mobile';
+  const isTablet = device === 'tablet';
+  const isDesktop = device === 'desktop';
 
   const visibleCustomers = useMemo(
     () => customers.filter((c) => !c.mergedIntoUid),
@@ -324,8 +333,9 @@ export function CustomersGroupsView({
   );
 
   return (
-    <div className="h-full flex min-h-0">
-      {/* Pane 1: Left Smart Views & Customer Groups Rail (Replaces Separate Groups Tab!) */}
+    <div className="h-full flex min-h-0 overflow-hidden">
+      {/* Pane 1: Left Smart Views & Customer Groups Rail (Desktop only; Tablet/Mobile use compact horizontal bar) */}
+      {isDesktop && (
       <aside className="w-[232px] shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0D1424] flex flex-col min-h-0">
         <div className="p-3 space-y-1 border-b border-slate-200 dark:border-slate-800">
           <div className="px-2 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
@@ -477,9 +487,69 @@ export function CustomersGroupsView({
           </button>
         </div>
       </aside>
+      )}
 
       {/* Pane 2: Center High-Density Customer / Group Member Grid */}
+      {(!isMobile || !mobileShowDetail) && (
       <div className="flex-1 min-w-0 flex flex-col">
+        {/* Compact Smart Views & Groups Horizontal Bar for Mobile & Tablet */}
+        {!isDesktop && (
+          <div className="px-3 py-2 bg-slate-50 dark:bg-[#0D1424] border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto shrink-0">
+            {(
+              [
+                { id: 'ALL', label: `All (${visibleCustomers.length})` },
+                { id: 'ACTIVE', label: 'Active' },
+                { id: 'VIP_WHOLESALE', label: 'VIP/Whls' },
+                { id: 'DUES', label: 'Open Dues' },
+              ] as { id: SmartScope; label: string }[]
+            ).map((item) => {
+              const active = !selectedGroupUid && smartScope === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedGroupUid(null);
+                    setSmartScope(item.id);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+            <span className="h-4 w-px bg-slate-300 dark:bg-slate-700 shrink-0 mx-0.5" />
+            {groups.map((g) => {
+              const sel = selectedGroupUid === g.recordUid;
+              return (
+                <button
+                  key={g.recordUid}
+                  type="button"
+                  onClick={() => setSelectedGroupUid(sel ? null : g.recordUid)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    sel
+                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {g.name}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={onOpenCreateGroup}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+              Group
+            </button>
+          </div>
+        )}
         {/* Group Context Banner when a specific group is selected */}
         {activeGroup && (
           <div className="px-5 py-3 bg-blue-50/70 dark:bg-blue-950/30 border-b border-blue-200/70 dark:border-blue-900/60 flex flex-wrap items-center justify-between gap-3">
@@ -627,6 +697,60 @@ export function CustomersGroupsView({
                 )}
               </div>
             </div>
+          ) : isMobile ? (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {filtered.map((c) => {
+                const isSelected = activeCustomer?.partyUid === c.partyUid;
+                const pts = pointsByParty[c.partyUid] || 0;
+                const grps = groupsByParty[c.partyUid] || [];
+                const due = duesByParty[c.partyUid] || 0;
+                return (
+                  <button
+                    key={c.partyUid}
+                    type="button"
+                    onClick={() => {
+                      onSelectParty(c.partyUid);
+                      setMobileShowDetail(true);
+                    }}
+                    className={`w-full text-left px-3.5 py-3 flex items-center justify-between gap-2.5 transition-colors ${
+                      isSelected
+                        ? 'bg-blue-50/80 dark:bg-blue-950/35'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <CustomerAvatar name={c.name} avatarUrl={c.avatarUrl} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {c.name}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        {c.phone || 'No phone'} · {c.visitCount} visits
+                      </div>
+                      {grps.length > 0 && (
+                        <div className="text-[10px] text-blue-700 dark:text-blue-400 truncate mt-0.5">
+                          {grps.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono tabular-nums text-xs font-semibold">
+                        {due > 0 ? (
+                          <span className="text-red-600 dark:text-red-400">
+                            {formatRupeesFromPaise(due)}
+                          </span>
+                        ) : (
+                          <span className="text-emerald-700 dark:text-emerald-400">Settled</span>
+                        )}
+                      </div>
+                      <div className="font-mono tabular-nums text-[11px] text-amber-700 dark:text-amber-400">
+                        {pts} pts
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
           ) : (
             <table className="w-full text-left border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
@@ -738,9 +862,31 @@ export function CustomersGroupsView({
           )}
         </div>
       </div>
+      )}
 
-      {/* Pane 3: Right Persistent Customer 360 Inspector */}
-      <aside className="w-[350px] xl:w-[390px] shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-col min-h-0">
+      {/* Pane 3: Right Persistent Customer 360 Inspector (Full-screen drill-down on Mobile) */}
+      {(!isMobile || mobileShowDetail) && (
+      <aside
+        className={`${
+          isMobile
+            ? 'flex-1 w-full'
+            : isTablet
+              ? 'w-[300px] shrink-0 border-l border-slate-200 dark:border-slate-800'
+              : 'w-[350px] xl:w-[390px] shrink-0 border-l border-slate-200 dark:border-slate-800'
+        } bg-white dark:bg-[#111827] flex flex-col min-h-0`}
+      >
+        {isMobile && (
+          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileShowDetail(false)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Customers ({filtered.length})
+            </button>
+          </div>
+        )}
         {!activeCustomer ? (
           <div className="h-full flex items-center justify-center p-8 text-xs text-slate-500 dark:text-slate-400 text-center">
             Select a customer row to inspect their complete 360° profile.
@@ -988,6 +1134,7 @@ export function CustomersGroupsView({
           </div>
         )}
       </aside>
+      )}
     </div>
   );
 }

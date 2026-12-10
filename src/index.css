@@ -54,3 +54,80 @@
 .dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.4);
 }
+
+/* ── Flutter 3-Device Adaptive Responsive Rules (Desktop / Tablet / Mobile) ── */
+/* Ensures all 15 modules adapt cleanly in both real viewports & Desktop Preview modes */
+
+.kallah-device-mobile main > div:not(.h-full) {
+  padding: 0.875rem !important;
+}
+
+.kallah-device-mobile main .grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.kallah-device-mobile main .grid.grid-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 0.625rem !important;
+}
+
+.kallah-device-mobile main .grid.grid-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 0.5rem !important;
+}
+
+.kallah-device-mobile main .grid.grid-cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 0.375rem !important;
+}
+
+.kallah-device-mobile main .grid.grid-cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 0.375rem !important;
+}
+
+.kallah-device-mobile main [class*="col-span-"] {
+  grid-column: span 1 / span 1 !important;
+}
+
+/* Guarantee every data table across all 15 modules scrolls horizontally cleanly on Mobile */
+.kallah-device-mobile main .overflow-hidden:has(> table),
+.kallah-device-mobile main .overflow-y-auto:has(> table),
+.kallah-device-mobile main div:has(> table) {
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kallah-device-mobile main table {
+  min-width: 520px;
+}
+
+.kallah-device-mobile main .overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+}
+
+.kallah-device-tablet main > div:not(.h-full) {
+  padding: 1.125rem !important;
+}
+
+.kallah-device-tablet main .grid.lg\:grid-cols-4,
+.kallah-device-tablet main .grid.xl\:grid-cols-4,
+.kallah-device-tablet main .grid.lg\:grid-cols-5,
+.kallah-device-tablet main .grid.xl\:grid-cols-5 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+
+.kallah-device-tablet main .grid.xl\:grid-cols-12,
+.kallah-device-tablet main .grid.lg\:grid-cols-12 {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.kallah-device-tablet main .grid.xl\:grid-cols-12 > [class*="col-span-"],
+.kallah-device-tablet main .grid.lg\:grid-cols-12 > [class*="col-span-"] {
+  grid-column: span 1 / span 1 !important;
+}
+
+.kallah-device-tablet main div:has(> table) {
+  overflow-x: auto;
+}
+

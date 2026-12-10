@@ -115,6 +115,9 @@ interface DashboardModuleHostProps {
   onChangeTab: (tab: DashboardSubModuleId) => void;
   liveMetrics: DashboardLiveMetrics;
   role: ActorRole;
+  allowedModuleIds: PosModuleId[];
+  canViewProfit: boolean;
+  canCreateEdit: boolean;
   isDark: boolean;
   onNavigateModule: (id: PosModuleId) => void;
   onQuickAction: (
@@ -135,10 +138,18 @@ export function DashboardModuleHost({
   onChangeTab,
   liveMetrics,
   role,
+  allowedModuleIds,
+  canViewProfit,
+  canCreateEdit,
   isDark,
   onNavigateModule,
   onQuickAction,
 }: DashboardModuleHostProps) {
+  const allowedSet = useMemo(() => new Set(allowedModuleIds), [allowedModuleIds]);
+  const visibleAttentionItems = useMemo(
+    () => liveMetrics.attentionItems.filter((item) => allowedSet.has(item.targetModule)),
+    [allowedSet, liveMetrics.attentionItems],
+  );
   const [period, setPeriod] = useState<DashboardPeriodId>('last_7_days');
   const [privacyMasked, setPrivacyMasked] = useState<boolean>(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
@@ -284,6 +295,7 @@ export function DashboardModuleHost({
       tone: 'text-emerald-700 dark:text-emerald-400',
     },
   ];
+  const visibleKpiCards = kpiCards.filter((card) => allowedSet.has(card.target));
 
   return (
     <div className="p-6 max-w-[1600px] mx-auto space-y-6">
@@ -379,18 +391,18 @@ export function DashboardModuleHost({
       {/* SUB-MODULE 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          {/* Canonical Attention Strip (dashboard.overview.present_attention_strip) */}
-          {visibility.showAttentionStrip && liveMetrics.attentionItems.length > 0 && (
+          {/* Canonical Attention Strip — strictly filtered to permitted modules */}
+          {visibility.showAttentionStrip && visibleAttentionItems.length > 0 && (
             <section className="rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  Branch Attention Strip ({liveMetrics.attentionItems.length} items needing action)
+                  Branch Attention Strip ({visibleAttentionItems.length} items needing action)
                 </div>
                 <span className="text-[11px] text-slate-400">Live cross-module alerts</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-100 dark:divide-slate-800">
-                {liveMetrics.attentionItems.slice(0, 4).map((item) => (
+                {visibleAttentionItems.slice(0, 4).map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -423,10 +435,10 @@ export function DashboardModuleHost({
             </section>
           )}
 
-          {/* All 8 Canonical Branch KPIs (dashboard.overview.branch_sales_kpi + kpi_drilldown) */}
-          {visibility.showKpiGrid && (
+          {/* Branch KPIs — strictly filtered to permitted modules */}
+          {visibility.showKpiGrid && visibleKpiCards.length > 0 && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              {kpiCards.map((card) => {
+              {visibleKpiCards.map((card) => {
                 const Icon = card.icon;
                 return (
                   <button
@@ -468,14 +480,16 @@ export function DashboardModuleHost({
                       Posted + locally saved sales vs confirmed collections
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onChangeTab('profit_payments')}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
-                  >
-                    Profit &amp; Payment Mix
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  {canViewProfit && (
+                    <button
+                      type="button"
+                      onClick={() => onChangeTab('profit_payments')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                    >
+                      Profit &amp; Payment Mix
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
                 <div className="h-[240px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -604,7 +618,7 @@ export function DashboardModuleHost({
                 </section>
               )}
 
-              {visibility.showProfitPreview && (
+              {canViewProfit && visibility.showProfitPreview && (
                 <section className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -762,76 +776,97 @@ export function DashboardModuleHost({
               [
                 {
                   action: 'new_bill' as const,
+                  target: 'sales' as PosModuleId,
+                  requiresWrite: true,
                   title: 'New POS Bill',
                   caption: 'Open Sales Counter Register',
                   icon: ShoppingCart,
                 },
                 {
                   action: 'collect_payment' as const,
+                  target: 'sales' as PosModuleId,
+                  requiresWrite: false,
                   title: 'Collect & Verify Payment',
                   caption: 'Settle credit or confirm UPI',
                   icon: IndianRupee,
                 },
                 {
                   action: 'add_product' as const,
+                  target: 'inventory' as PosModuleId,
+                  requiresWrite: true,
                   title: 'Add Inventory Product',
                   caption: 'Create SKU, pricing & GST',
                   icon: PackagePlus,
                 },
                 {
                   action: 'stock_adjust' as const,
+                  target: 'inventory' as PosModuleId,
+                  requiresWrite: true,
                   title: 'Stock Count & Adjust',
                   caption: 'Log physical count or wastage',
                   icon: ClipboardCheck,
                 },
                 {
                   action: 'low_stock' as const,
+                  target: 'inventory' as PosModuleId,
+                  requiresWrite: false,
                   title: 'Low Stock & Reorder',
                   caption: 'Review deficit SKUs & handoff',
                   icon: Package,
                 },
                 {
                   action: 'add_customer' as const,
+                  target: 'customers' as PosModuleId,
+                  requiresWrite: true,
                   title: 'Add Customer Profile',
                   caption: 'Register retail or VIP customer',
                   icon: UserPlus,
                 },
                 {
                   action: 'add_supplier' as const,
+                  target: 'suppliers' as PosModuleId,
+                  requiresWrite: true,
                   title: 'Add Supplier Vendor',
                   caption: 'Onboard raw-material supplier',
                   icon: Building2,
                 },
                 {
                   action: 'prepare_rfq' as const,
+                  target: 'suppliers' as PosModuleId,
+                  requiresWrite: true,
                   title: 'Prepare Supplier RFQ',
                   caption: 'Request & compare landed quotes',
                   icon: ShoppingBag,
                 },
               ]
-            ).map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.action}
-                  type="button"
-                  onClick={() => onQuickAction(item.action)}
-                  className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-700 text-left transition-colors space-y-2.5"
-                >
-                  <div className="h-9 w-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 flex items-center justify-center">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {item.title}
+            )
+              .filter(
+                (item) =>
+                  allowedSet.has(item.target) && (!item.requiresWrite || canCreateEdit),
+              )
+              .map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.action}
+                    type="button"
+                    onClick={() => onQuickAction(item.action)}
+                    className="p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-700 text-left transition-colors space-y-2.5"
+                  >
+                    <div className="h-9 w-9 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 flex items-center justify-center">
+                      <Icon className="w-4 h-4" />
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {item.caption}
+                    <div>
+                      <div className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {item.title}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {item.caption}
+                      </div>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
           </div>
         </div>
       )}

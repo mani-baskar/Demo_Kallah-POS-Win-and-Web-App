@@ -1,8 +1,10 @@
 import { FormEvent, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   Check,
+  ChevronRight,
   ClipboardCheck,
   Download,
   Edit3,
@@ -23,6 +25,7 @@ import {
 import { ActorRole } from '../../types/customers';
 import { StockLedgerEntry, StockMovementKind } from '../../types/inventory';
 import { useInventoryModule } from '../../hooks/useInventoryModule';
+import { useDeviceClass } from '../../context/DeviceViewportContext';
 import {
   exportCsv,
   formatDateTime,
@@ -51,10 +54,14 @@ export function InventoryModuleHost({
 }: InventoryModuleHostProps) {
   const { state, activeTab, handlers } = inv;
   const isSupervisor = role === 'SUPERVISOR';
+  const device = useDeviceClass();
+  const isMobile = device === 'mobile';
+  const isTablet = device === 'tablet';
 
   // Local UI state for filters, checkers & modals
   const [prodSearch, setProdSearch] = useState('');
   const [prodFilter, setProdFilter] = useState<'ALL' | 'ACTIVE' | 'LOW' | 'OUT' | 'ARCHIVED'>('ALL');
+  const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const [catUnitModal, setCatUnitModal] = useState<'category' | 'unit' | 'conversion' | null>(null);
   const [reservationOpen, setReservationOpen] = useState(false);
   const [movementOpen, setMovementOpen] = useState(false);
@@ -395,31 +402,40 @@ export function InventoryModuleHost({
       {/* ═════════ SUB-MODULE 2: PRODUCTS & CATEGORIES ═════════ */}
       {activeTab === 'products_categories' && (
         <div className="h-full flex flex-col min-h-0">
-          <div className="px-6 py-3 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
+          <div
+            className={`${
+              isMobile ? 'px-3 py-2.5' : 'px-6 py-3'
+            } bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0`}
+          >
+            <div className="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 max-w-full overflow-x-auto">
               <button
                 type="button"
-                onClick={() => inv.setProductsSection('products')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium ${
+                onClick={() => {
+                  inv.setProductsSection('products');
+                  setMobileShowDetail(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                   inv.productsSection === 'products'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
                 <Package className="w-3.5 h-3.5" />
-                Products &amp; 360° ({state.products.length})
+                {isMobile ? `Products (${state.products.length})` : `Products & 360° (${state.products.length})`}
               </button>
               <button
                 type="button"
                 onClick={() => inv.setProductsSection('categories_units')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
                   inv.productsSection === 'categories_units'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
-                Categories, Units &amp; Conversions ({state.categories.length})
+                {isMobile
+                  ? `Categories (${state.categories.length})`
+                  : `Categories, Units & Conversions (${state.categories.length})`}
               </button>
             </div>
 
@@ -488,136 +504,229 @@ export function InventoryModuleHost({
 
           {inv.productsSection === 'products' ? (
             <div className="flex-1 min-h-0 flex overflow-hidden">
-              {/* Product Grid */}
-              <div className="flex-1 min-w-0 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-                <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                  <div className="relative flex-1 min-w-[200px] max-w-sm">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={prodSearch}
-                      onChange={(e) => setProdSearch(e.target.value)}
-                      placeholder="Lookup by name, SKU, barcode, category..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none"
-                    />
+              {/* Product List Pane (full screen on mobile until a product is tapped) */}
+              {(!isMobile || !mobileShowDetail) && (
+                <div
+                  className={`flex-1 min-w-0 flex flex-col ${
+                    isMobile ? '' : 'border-r border-slate-200 dark:border-slate-800'
+                  } bg-white dark:bg-[#111827]`}
+                >
+                  <div
+                    className={`${
+                      isMobile ? 'px-3 py-2.5' : 'px-5 py-3'
+                    } border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5`}
+                  >
+                    <div className={`relative flex-1 ${isMobile ? 'min-w-full' : 'min-w-[180px] max-w-sm'}`}>
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={prodSearch}
+                        onChange={(e) => setProdSearch(e.target.value)}
+                        placeholder="Lookup by name, SKU, barcode, category..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                      {(
+                        [
+                          ['ALL', 'All'],
+                          ['ACTIVE', 'Active'],
+                          ['LOW', 'Low Stock'],
+                          ['OUT', 'Out/Neg'],
+                          ['ARCHIVED', 'Archived'],
+                        ] as const
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setProdFilter(k)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
+                            prodFilter === k
+                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        ['ALL', 'All'],
-                        ['ACTIVE', 'Active'],
-                        ['LOW', 'Low Stock'],
-                        ['OUT', 'Out/Neg'],
-                        ['ARCHIVED', 'Archived'],
-                      ] as const
-                    ).map(([k, lbl]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => setProdFilter(k)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium ${
-                          prodFilter === k
-                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
 
-                <div className="flex-1 overflow-y-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 z-10">
-                      <tr className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        <th className="px-5 py-2.5">Product &amp; SKU</th>
-                        <th className="px-3 py-2.5">Category</th>
-                        <th className="px-3 py-2.5 text-right">Selling</th>
-                        {isSupervisor && <th className="px-3 py-2.5 text-right">Cost</th>}
-                        <th className="px-3 py-2.5 text-right">On Hand</th>
-                        <th className="px-5 py-2.5 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {filteredProducts.map((p) => {
-                        const sel = selectedProduct?.uid === p.uid;
-                        return (
-                          <tr
-                            key={p.uid}
-                            onClick={() => inv.setSelectedProductUid(p.uid)}
-                            className={`cursor-pointer transition-colors ${
-                              sel
-                                ? 'bg-blue-50/70 dark:bg-blue-950/40'
-                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                            }`}
-                          >
-                            <td className="px-5 py-2.5">
-                              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                                {p.name}
-                              </div>
-                              <div className="text-[11px] font-mono text-slate-400">
-                                {p.sku} · {p.barcode}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
-                              {categoryName(p.categoryUid)}
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                              {formatRupeesFromPaise(p.sellingPricePaise)}
-                            </td>
-                            {isSupervisor && (
-                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-500">
-                                {formatRupeesFromPaise(p.costPricePaise)}
-                              </td>
-                            )}
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold">
-                              <span
-                                className={
-                                  p.onHandQty < 0
-                                    ? 'text-red-600 dark:text-red-400'
-                                    : p.onHandQty === 0
-                                      ? 'text-red-500'
-                                      : p.onHandQty <= p.reorderThreshold
-                                        ? 'text-amber-700 dark:text-amber-400'
-                                        : 'text-slate-900 dark:text-slate-100'
-                                }
-                              >
-                                {p.onHandQty} {p.unitCode}
-                              </span>
-                            </td>
-                            <td className="px-5 py-2.5 text-right text-[11px] font-semibold">
-                              <span
-                                className={
-                                  p.isActive
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : 'text-slate-400'
-                                }
-                              >
-                                {p.isActive ? 'ACTIVE' : 'ARCHIVED'}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Right Persistent Product 360° Inspector */}
-              <aside className="w-[380px] shrink-0 bg-[#F8FAFC] dark:bg-[#0F172A] overflow-y-auto p-5 space-y-4">
-                {selectedProduct ? (
-                  <>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-[11px] font-mono text-slate-400">
-                          {selectedProduct.sku} · GST {selectedProduct.gstPct}%
+                  {isMobile ? (
+                    <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+                      {filteredProducts.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-slate-500">
+                          No products match your search or filter.
                         </div>
-                        <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                          {selectedProduct.name}
-                        </h2>
-                      </div>
+                      ) : (
+                        filteredProducts.map((p) => {
+                          const sel = selectedProduct?.uid === p.uid;
+                          const stockColor =
+                            p.onHandQty < 0
+                              ? 'text-red-600 dark:text-red-400'
+                              : p.onHandQty === 0
+                                ? 'text-red-500'
+                                : p.onHandQty <= p.reorderThreshold
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-slate-900 dark:text-slate-100';
+                          return (
+                            <button
+                              key={p.uid}
+                              type="button"
+                              onClick={() => {
+                                inv.setSelectedProductUid(p.uid);
+                                setMobileShowDetail(true);
+                              }}
+                              className={`w-full text-left px-3.5 py-3 flex items-center justify-between gap-3 transition-colors ${
+                                sel
+                                  ? 'bg-blue-50/70 dark:bg-blue-950/35'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    {p.name}
+                                  </span>
+                                  {!p.isActive && (
+                                    <span className="text-[10px] font-medium text-slate-400">
+                                      (Archived)
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                  {p.sku} · {categoryName(p.categoryUid)}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100">
+                                  {formatRupeesFromPaise(p.sellingPricePaise)}
+                                </div>
+                                <div className={`font-mono tabular-nums text-[11px] font-semibold ${stockColor}`}>
+                                  {p.onHandQty} {p.unitCode}
+                                </div>
+                              </div>
+                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex-1 overflow-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="sticky top-0 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 z-10">
+                          <tr className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            <th className="px-4 py-2.5">Product &amp; SKU</th>
+                            <th className="px-3 py-2.5">Category</th>
+                            <th className="px-3 py-2.5 text-right">Selling</th>
+                            {isSupervisor && <th className="px-3 py-2.5 text-right">Cost</th>}
+                            <th className="px-3 py-2.5 text-right">On Hand</th>
+                            <th className="px-4 py-2.5 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {filteredProducts.map((p) => {
+                            const sel = selectedProduct?.uid === p.uid;
+                            return (
+                              <tr
+                                key={p.uid}
+                                onClick={() => inv.setSelectedProductUid(p.uid)}
+                                className={`cursor-pointer transition-colors ${
+                                  sel
+                                    ? 'bg-blue-50/70 dark:bg-blue-950/40'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                }`}
+                              >
+                                <td className="px-4 py-2.5">
+                                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                    {p.name}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-slate-400">
+                                    {p.sku} · {p.barcode}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                                  {categoryName(p.categoryUid)}
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                                  {formatRupeesFromPaise(p.sellingPricePaise)}
+                                </td>
+                                {isSupervisor && (
+                                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-500">
+                                    {formatRupeesFromPaise(p.costPricePaise)}
+                                  </td>
+                                )}
+                                <td className="px-3 py-2.5 text-right font-mono tabular-nums font-bold">
+                                  <span
+                                    className={
+                                      p.onHandQty < 0
+                                        ? 'text-red-600 dark:text-red-400'
+                                        : p.onHandQty === 0
+                                          ? 'text-red-500'
+                                          : p.onHandQty <= p.reorderThreshold
+                                            ? 'text-amber-700 dark:text-amber-400'
+                                            : 'text-slate-900 dark:text-slate-100'
+                                    }
+                                  >
+                                    {p.onHandQty} {p.unitCode}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-2.5 text-right text-[11px] font-semibold">
+                                  <span
+                                    className={
+                                      p.isActive
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-slate-400'
+                                    }
+                                  >
+                                    {p.isActive ? 'ACTIVE' : 'ARCHIVED'}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Right Persistent Product 360° Inspector (Full-screen drill-down on Mobile) */}
+              {(!isMobile || mobileShowDetail) && (
+                <aside
+                  className={`${
+                    isMobile
+                      ? 'flex-1 w-full'
+                      : isTablet
+                        ? 'w-[300px] shrink-0'
+                        : 'w-[380px] shrink-0'
+                  } bg-[#F8FAFC] dark:bg-[#0F172A] overflow-y-auto ${
+                    isMobile ? 'p-3.5' : 'p-5'
+                  } space-y-4`}
+                >
+                  {isMobile && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileShowDetail(false)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Back to Products ({filteredProducts.length})
+                    </button>
+                  )}
+                  {selectedProduct ? (
+                    <>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] font-mono text-slate-400">
+                            {selectedProduct.sku} · GST {selectedProduct.gstPct}%
+                          </div>
+                          <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {selectedProduct.name}
+                          </h2>
+                        </div>
                       <button
                         type="button"
                         onClick={() =>
@@ -726,6 +835,7 @@ export function InventoryModuleHost({
                   <div className="text-xs text-slate-500">Select a product to inspect.</div>
                 )}
               </aside>
+              )}
             </div>
           ) : (
             /* Categories, Units & Conversions */

@@ -1,5 +1,6 @@
 import { FormEvent, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   CalendarClock,
   Check,
@@ -34,6 +35,7 @@ import { ActorRole, CustomerProfile } from '../../types/customers';
 import { InventoryCategory, InventoryProduct } from '../../types/inventory';
 import { PaymentMethod, RecurringFrequency, SalesInvoice } from '../../types/sales';
 import { useSalesModule } from '../../hooks/useSalesModule';
+import { useDeviceClass } from '../../context/DeviceViewportContext';
 import {
   exportCsv,
   formatDate,
@@ -74,6 +76,10 @@ export function SalesModuleHost({
   // POS counter filters
   const [posSearch, setPosSearch] = useState('');
   const [posCategoryUid, setPosCategoryUid] = useState<string>('ALL');
+  const [mobilePosPane, setMobilePosPane] = useState<'catalog' | 'cart'>('catalog');
+  const device = useDeviceClass();
+  const isMobile = device === 'mobile';
+  const isTablet = device === 'tablet';
 
   // History filters
   const [histSearch, setHistSearch] = useState('');
@@ -607,15 +613,19 @@ export function SalesModuleHost({
       }
     >
       {/* POS Top Strip */}
-      <div className="shrink-0 px-4 py-2.5 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className={`shrink-0 ${isMobile ? 'px-3 py-2' : 'px-4 py-2.5'} bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2`}>
+        <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
             POS Counter Register
           </span>
-          <span className="text-slate-300 dark:text-slate-700">·</span>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            Posting decrements Inventory live (SALE_POST)
-          </span>
+          {!isMobile && (
+            <>
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Posting decrements Inventory live (SALE_POST)
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -637,30 +647,67 @@ export function SalesModuleHost({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => pos.setBillingFullscreen(!pos.billingFullscreen)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            {pos.billingFullscreen ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5" />
-                Exit Fullscreen
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                Fullscreen POS
-              </>
-            )}
-          </button>
+          {!isMobile && (
+            <button
+              type="button"
+              onClick={() => pos.setBillingFullscreen(!pos.billingFullscreen)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              {pos.billingFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  Exit Fullscreen
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  Fullscreen POS
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Mobile POS Pane Switcher (Catalog vs Cart & Pay) */}
+      {isMobile && (
+        <div className="shrink-0 px-3 py-2 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMobilePosPane('catalog')}
+            className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+              mobilePosPane === 'catalog'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            Catalog ({filteredPosProducts.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobilePosPane('cart')}
+            className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+              mobilePosPane === 'cart'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            <ShoppingCart className="w-3.5 h-3.5" />
+            Cart ({pos.cart.reduce((s, i) => s + i.qty, 0)}) ·{' '}
+            {formatRupeesFromPaise(pos.cartTotals.grandTotalPaise)}
+          </button>
+        </div>
+      )}
 
       {/* 2-Pane Split Register */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Catalog Grid */}
-        <div className="flex-1 min-w-0 flex flex-col border-r border-slate-200 dark:border-slate-800 bg-[#F5F7FA] dark:bg-[#0B1120]">
+        {(!isMobile || mobilePosPane === 'catalog') && (
+        <div
+          className={`flex-1 min-w-0 flex flex-col ${
+            isMobile ? '' : 'border-r border-slate-200 dark:border-slate-800'
+          } bg-[#F5F7FA] dark:bg-[#0B1120]`}
+        >
           {/* Search + Category Bar */}
           <div className="p-3 bg-white dark:bg-[#111827] border-b border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="relative">
@@ -758,10 +805,52 @@ export function SalesModuleHost({
               })}
             </div>
           </div>
+
+          {/* Mobile sticky View Cart bar when items exist */}
+          {isMobile && pos.cart.length > 0 && (
+            <div className="shrink-0 p-2.5 bg-white dark:bg-[#111827] border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setMobilePosPane('cart')}
+                className="w-full py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center justify-between shadow-sm"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <ShoppingCart className="w-4 h-4" />
+                  View Cart ({pos.cart.reduce((s, i) => s + i.qty, 0)} items)
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono tabular-nums font-bold">
+                  {formatRupeesFromPaise(pos.cartTotals.grandTotalPaise)}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </button>
+            </div>
+          )}
         </div>
+        )}
 
         {/* Right Checkout Cart Panel */}
-        <div className="w-[410px] xl:w-[440px] shrink-0 flex flex-col bg-white dark:bg-[#111827]">
+        {(!isMobile || mobilePosPane === 'cart') && (
+        <div
+          className={`${
+            isMobile
+              ? 'flex-1 w-full'
+              : isTablet
+                ? 'w-[320px] shrink-0'
+                : 'w-[410px] xl:w-[440px] shrink-0'
+          } flex flex-col bg-white dark:bg-[#111827]`}
+        >
+          {isMobile && (
+            <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobilePosPane('catalog')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Add More Items from Catalog
+              </button>
+            </div>
+          )}
           {/* Customer Selection */}
           <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-2">
             <div className="flex items-center justify-between">
@@ -975,12 +1064,12 @@ export function SalesModuleHost({
             )}
 
             {/* Action Buttons */}
-            <div className="grid grid-cols-12 gap-2 pt-1">
+            <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => handlers.holdCurrentBill()}
                 disabled={pos.cart.length === 0}
-                className="col-span-4 py-2 rounded-lg text-xs font-semibold border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 disabled:opacity-40"
+                className="flex-1 py-2 rounded-lg text-xs font-semibold border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 disabled:opacity-40"
               >
                 Hold Bill
               </button>
@@ -988,7 +1077,7 @@ export function SalesModuleHost({
                 type="button"
                 onClick={handlers.clearCart}
                 disabled={pos.cart.length === 0}
-                className="col-span-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-40"
+                className="px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 disabled:opacity-40"
               >
                 Clear
               </button>
@@ -999,13 +1088,14 @@ export function SalesModuleHost({
                   if (posted) setInspectInvoice(posted);
                 }}
                 disabled={pos.cart.length === 0}
-                className="col-span-5 py-2 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-40"
+                className="flex-[1.3] py-2 rounded-lg text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white disabled:opacity-40"
               >
                 Post Bill
               </button>
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );
